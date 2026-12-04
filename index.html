@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>StructScope — Performansı kanıtlarıyla keşfet</title><link rel="stylesheet" href="css/style.css"><link rel="stylesheet" href="css/v2.css"></head>
+<body><main class="wrap">
+<header class="hero"><span class="eyebrow">STRUCTSCOPE / EXPERIMENT LAB · V2</span><h1>Doğru veri yapısı.<br>Ölçülmüş bir karar.</h1><p class="sub">Python kodunu incele, alternatifleri test et, hız ve bellek farkının nedenini adım adım gör.</p><div class="hero-tags"><span>AST analizi</span><span>Davranış kontrolü</span><span>Tarayıcıda Python</span></div></header>
+<section class="card"><h2>01 / Kod ve test girdisi</h2><div class="chips" id="chips"></div>
+<label for="code" class="ctitle">Python fonksiyonu</label><textarea id="code" spellcheck="false" aria-label="Python kodu"></textarea>
+<div class="cols"><div><label for="input" class="ctitle">Özel test girdisi · JSON</label><textarea id="input" spellcheck="false"></textarea><p class="mut">Dış listedeki her değer bir parametre: iki parametre için <code>[[1,2,3],[2,4]]</code>. Bu veri doğrulamada ve animasyonda kullanılır.</p></div>
+<div class="settings"><label for="scenario">Veri dağılımı</label><select id="scenario"><option value="random">Rastgele</option><option value="repeated">Çok tekrar eden</option><option value="unique">Benzersiz</option><option value="sorted">Sıralı</option><option value="absent">Listeler birbirinden ayrık</option><option value="all">Beş senaryoyu karşılaştır</option></select>
+<label for="queries">İş yükü</label><select id="queries"><option value="many">Otomatik listeler · çok sorgu</option><option value="one">Otomatik listeler · ilk parametre tek eleman</option><option value="custom">Yalnızca özel girdimi ölç</option></select><p class="mut">Otomatik ölçümde her parametre tamsayı listesi olur. Tek eleman seçimi yalnızca en az iki parametrede ilk listeyi küçültür. Diğer türler için özel girdi modunu kullan.</p>
+<label for="maxn">En büyük liste boyutu</label><select id="maxn"><option value="1000">1.000</option><option value="3000" selected>3.000</option><option value="10000">10.000</option><option value="30000">30.000</option></select></div></div>
+<div class="row2"><button class="primary" id="run">Analiz et ve ölç →</button><button class="ghost" id="cancel" hidden>İptal</button><span class="mut">Bir ısınma + 5 ölçüm / nokta · medyan süre</span></div>
+<div class="bar" id="barwrap" hidden><i id="bar"></i></div><p id="status" class="mut" role="status" aria-live="polite"></p></section>
+<div id="out"></div>
+<details class="card"><summary>Ölçüm yöntemi ve sınırlar</summary><ul>
+<li>Üç aile desteklenir: üyelik → set, baştan çıkarma → deque, count → Counter. Her koleksiyon otomatik dönüştürülemez.</li>
+<li>AST dönüşümü sonrasında kullanıcı girdisi, uç durumlar ve sabit tohumlu örneklerde dönüş değeri, girdi sonrası durum, hata ve stdout karşılaştırılır. Test başarısı genel eşdeğerlik kanıtı değildir.</li>
+<li>Her ölçüm taze bir girdi kopyası kullanır. Girdi üretme/kopyalama ve kod yükleme süreye dahil değildir; alternatifin veri yapısını kurması dahildir. GC ölçüm öncesi çalışır, ölçümde açık kalır.</li>
+<li>Hazırlık ve gövde süreleri ayrı tanı ölçümleridir; toplamları toplam süreyle birebir aynı olmak zorunda değildir. Yerel büyüyen set için ayrı hazırlık süresi hesaplanmaz.</li>
+<li>Animasyon gerçek Python satır izidir; en fazla 160 olay gösterir. Oynatma süresi performans ölçümü değildir.</li>
+<li>Sonuçlar Pyodide/WebAssembly ortamına ve bu cihaza aittir; yerel CPython performansını temsil etmeyebilir. Min–maks aralığı güven aralığı değildir.</li>
+<li>Kod bir Web Worker içinde çalışır; işlem başına 25 saniyede durdurulur. Worker bir güvenlik sandbox'ı değildir. Uygulamanın analiz için kod yüklediği bir sunucu yoktur; CDN'den Python indirilir. Yalnızca güvendiğin kodu çalıştır.</li>
+</ul></details><footer class="foot">StructScope v2 · Önce davranışı kontrol et. Sonra performansı ölç.</footer></main>
+<script src="js/logic.js"></script><script src="js/examples.js"></script><script src="js/chart.js"></script><script src="js/engine.js"></script><script src="js/anim.js"></script><script src="js/ui.js"></script><script src="js/app.js"></script></body></html>

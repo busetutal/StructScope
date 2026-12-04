@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Node (testler bağımlılık kullanmaz; yine de)
+node_modules/
+
+# Editör ve işletim sistemi
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Dışa aktarılan raporlar
+structscope-*.json
+structscope-*.csv
+structscope-*.html

@@ -1,0 +1,193 @@
+# StructScope v2
+
+**Doğru veri yapısı. Ölçülmüş bir karar.**
+
+StructScope, bir Python fonksiyonundaki veri yapısı tercihlerini AST ile inceleyen, daha hızlı bir alternatif öneren ve bu öneriyi **önce davranış testleriyle doğrulayıp sonra gerçekten ölçen** bir tarayıcı uygulamasıdır. Python, Pyodide ile tarayıcının içinde çalışır; sunucu ya da kurulum gerekmez.
+
+> **Canlı demo:** _GitHub Pages yayına alındığında bağlantı buraya eklenecek._
+
+![StructScope demo: örnek seçilir, analiz çalışır, grafik ve satır izi oynatılır](docs/img/demo.gif)
+
+## Ne yapar?
+
+| Kalıp | Öneri | Beklenen kazanç |
+|---|---|---|
+| `x in liste` (döngü içinde üyelik) | `set` | O(n) → ortalama O(1) / arama |
+| `liste.pop(0)` (kuyruk başı) | `collections.deque` | O(n) → O(1) / çıkarma |
+| Tekrarlanan `liste.count(x)` | `collections.Counter` | O(n × k) → O(n + k) |
+
+Her öneri için:
+
+1. **Dönüşüm** metin değiştirmeyle değil, Python `ast` düğümleri üzerinden yapılır.
+2. **Doğrulama:** dönüş değeri, parametrelerin çağrı sonrası durumu, stdout ve hata davranışı; kullanıcı girdisi, 6 uç durum ve 8 sabit tohumlu örnekte karşılaştırılır. Fark varsa karşı örnek gösterilir ve hız önerisi reddedilir.
+3. **Ölçüm:** bir ısınma + beş tekrar, medyan ve min–maks aralığı, beş farklı veri dağılımı, ek bellek (tracemalloc).
+4. **Açıklama:** gerçek Python satır izi; iki sürüm yan yana, adım adım oynatılır.
+5. **Dışa aktarma:** JSON, CSV, bağımsız HTML rapor ve kopyalanabilir özet.
+
+## Ekran görüntüleri
+
+**Ölçüm sonucu.** Döngü içindeki liste üyeliği `set` ile değiştirildiğinde, 15 testte davranış eşleşti ve n = 3.000'de medyan süre yaklaşık 300 kat düştü (Pyodide, tek bir ölçüm; sonuç cihaza göre değişir).
+
+![Üyelik arama sonucu: orijinal ve alternatif kod, doğrulama rozeti, süre grafiği ve ölçüm tablosu](docs/img/sonuc.png)
+
+**Davranış farkını yakalama.** `data.pop(0)` çağıranın listesini boşaltırken `deque(data)` bir kopya üzerinde çalışır. StructScope bu farkı karşı örnekle gösterir ve hız önerisi vermez.
+
+![Davranış farkı bulundu: girdinin işlem sonrası durumu orijinalde boş, alternatifte değişmemiş](docs/img/davranis-farki.png)
+
+**Gerçek satır izi.** Kullanıcının kendi girdisiyle iki fonksiyonun satırları ve değişkenleri yan yana oynatılır.
+
+![Satır izi oynatıcısı: orijinal ve alternatif kod, vurgulanan satır ve değişken panelleri](docs/img/satir-izi.png)
+
+<details><summary>Giriş ekranı</summary>
+
+![Giriş ekranı: hazır örnekler, Python fonksiyonu, JSON test girdisi ve ölçüm ayarları](docs/img/giris.png)
+
+</details>
+
+## Mimari
+
+```mermaid
+flowchart LR
+    subgraph Tarayici["Tarayıcı · ana iş parçacığı"]
+        UI["index.html + css/"]
+        APP["js/app.js<br/>başlatma, örnekler"]
+        UIJS["js/ui.js<br/>deney akışı, sonuçlar, dışa aktarma"]
+        LOGIC["js/logic.js<br/>açıklamalar, özet, girdi doğrulama"]
+        CHART["js/chart.js<br/>SVG grafik"]
+        ANIM["js/anim.js<br/>satır izi oynatıcı"]
+        ENG["js/engine.js<br/>Worker yaşam döngüsü,<br/>iptal, zaman aşımı"]
+    end
+    subgraph Worker["Web Worker"]
+        PYO["Pyodide 0.26.4<br/>(CDN)"]
+        CORE["python/core.py<br/>analyze · verify · bench<br/>memory · trace"]
+    end
+    UI --> APP --> UIJS
+    UIJS --> LOGIC
+    UIJS --> CHART
+    UIJS --> ANIM
+    UIJS -- "Engine.call({op, ...})" --> ENG
+    ENG -- "postMessage(JSON)" --> PYO
+    PYO --> CORE
+    CORE -- "dispatch() → JSON" --> ENG
+```
+
+Bir deneyin akışı:
+
+```mermaid
+sequenceDiagram
+    participant K as Kullanıcı
+    participant UI as ui.js
+    participant E as engine.js
+    participant P as core.py (Worker)
+    K->>UI: Analiz et ve ölç
+    UI->>E: ensure() — Pyodide + core.py yüklenir
+    UI->>P: analyze(src)
+    P-->>UI: bulgular + AST ile üretilmiş alternatif kod
+    loop her bulgu ve senaryo
+        UI->>P: verify(orijinal, alternatif, testler)
+        P-->>UI: eşleşti / karşı örnek
+        UI->>P: bench(n) — boyut başına, sıra dönüşümlü
+        P-->>UI: medyan, min–maks, hazırlık/gövde
+        UI->>P: memory(n)
+    end
+    UI->>P: trace(özel girdi)
+    P-->>UI: satır olayları (en fazla 160)
+    UI-->>K: grafik, tablo, satır izi, dışa aktarma
+```
+
+Kullanıcı kodu ana iş parçacığında hiç çalışmaz. Her Worker isteği 25 saniyede, motor yüklemesi 90 saniyede kesilir; böylece sonsuz döngü sayfayı kilitlemez.
+
+## Yol haritası
+
+- **Daha fazla veri yapısı:** dict, heap, bisect, `__slots__` ve benzerleri.
+- **Her dilde destek:** Python'un yanında JavaScript, Java, C# ve diğer dillerdeki veri yapısı tercihlerini de inceleyebilmek. Şu an yalnızca Python destekleniyor.
+- Ayrıntılı teknik adımlar aşağıdaki **Sonraki ürün adımları** bölümünde.
+
+## Teknoloji
+
+- Saf HTML, CSS ve JavaScript; derleme adımı ve bağımlılık yok.
+- Pyodide 0.26.4 (WebAssembly üzerinde CPython), jsDelivr CDN'den.
+- Python tarafında yalnızca standart kütüphane: `ast`, `tracemalloc`, `sys.settrace`, `collections`.
+- Testler: Python `unittest` ve bağımlılıksız Node.js betikleri.
+
+## Başlatma
+
+Windows'ta klasörü açıp **Baslat.cmd** dosyasını çalıştırın. Python 3.9+ gerekir. Açılan terminal açık kaldığı sürece yerel sunucu çalışır; durdurmak için Ctrl+C kullanın. İlk Python/Pyodide yüklemesi için internet gerekir.
+
+Alternatif:
+
+```powershell
+python -m http.server 8000 --bind 127.0.0.1
+```
+
+Tarayıcıda http://127.0.0.1:8000 adresini açın. `index.html` dosyasına doğrudan çift tıklamayın; Python kaynak dosyası HTTP üzerinden yüklenir. Uygulamayı herhangi bir statik dosya sunucusunda da barındırabilirsiniz.
+
+### GitHub Pages ile yayınlama
+
+Depo GitHub'a yüklendikten sonra **Settings → Pages → Build and deployment → Source** alanında **GitHub Actions** seçin. `main` dalına her gönderimde `.github/workflows/pages.yml` uygulamayı yayınlar. Derleme adımı yoktur; dosyalar olduğu gibi sunulur.
+
+## Özellik ayrıntıları
+
+1. **Özel JSON test girdisi:** dış listedeki her değer bir fonksiyon parametresidir. Liste, sayı, metin, sözlük gibi JSON değerleri kullanılabilir. Özel girdi doğrulamada, animasyonda ve seçilirse ölçümde kullanılır.
+2. **İş yükleri:** rastgele, çok tekrar eden, benzersiz, sıralı ve listelerin birbirinden ayrık olduğu senaryolar. Bütün senaryolar tek deneyde çalıştırılabilir. En az iki parametreli fonksiyonlarda ilk listeyi tek elemana düşürerek az sorgulu iş yükü oluşturulabilir. Otomatik senaryolarda parametreler tamsayı listesidir; diğer parametre türleri için yalnızca özel girdi modunu seçin.
+3. **Ayrıntılı ölçüm:** bir ısınma, beş tekrar, medyan, min–maks aralıkları, ham süreler, mevcut ortamda desteklenirse tracemalloc ek bellek ölçümü. Alternatifin hazırlığı ve gövdesi ayrıca ölçülür. Yerel büyüyen set için bu ayrıştırma uygulanmaz.
+4. **Gerçek satır izleri:** kullanıcının özel girdisiyle orijinal ve alternatif fonksiyonların satır numaraları ve değişken durumları. Duraklatma, önceki/sonraki adım, hız ayarı ve zaman sürgüsü. En fazla 160 olay.
+5. **Dışa aktarma:** JSON (kod, girdiler, ortam, ham süreler ve test sonuçları), CSV (ölçümler), bağımsız HTML (grafikler ve ayrıntılar) ve kopyalanabilir özet.
+
+## Doğrulama düzeltmeleri
+
+- Metin değiştirme yerine Python `ast` düğümleri dönüştürülür. Yorumlar ve metin sabitleri kod olarak değerlendirilmez.
+- Dönüş değeri, iç içe veri türleri, parametrelerin çağrıdan sonraki durumu, stdout ve hata davranışı kontrol edilir.
+- Sözlük değerleri de karşılaştırılır; sıralanmış anahtarlar üzerinden benzerlik kararı verilmez.
+- Tür/sıra değişimi eşdeğer kabul edilmez. Fark bulunduğunda karşı örnek gösterilir ve hız önerisi verilmez.
+- Bilinmeyen çağrılar, takma adlar ve değişiklikler için otomatik dönüşüm muhafazakârdır. Bir aday oluşturulması doğruluk garantisi değildir.
+- Ana iş parçacığında Python çalıştırma yedeği kaldırıldı. Worker başlatılamazsa hata gösterilir; sonsuz döngü sayfayı kilitlemesin diye ana iş parçacığına düşülmez.
+
+## Kuyruk örnekleri
+
+`a.pop(0)` çağıranın listesini değiştirirken `a = deque(a)` bir kopya oluşturur. Dolayısıyla parametreyi yerinde tüketen bir fonksiyonun dönüşümü reddedilir. Hazır "Kuyruk · yerel kopya" örneği önce `a = list(a)` yapar; bunu `deque(a)` yapmak çağıranın girdisini korur. "Davranış farkını yakala" örneği karşılaştırmanın reddedilmesini göstermek içindir.
+
+## Yöntem ve sınırlar
+
+- Doğrulama: kullanıcı girdisi + 6 uç durum + 8 sabit tohumlu örnek. Testleri geçmek tüm girdiler için eşdeğerlik ispatı değildir. Yalnızca test edilmiş davranış hakkında kanıt sunar.
+- Her zaman ölçümü yeni girdi kopyası kullanır; kopyalama, girdi üretimi ve kod yükleme zamanlamanın dışındadır. Veri yapısı kurma maliyeti toplam süreye dahildir. GC ölçümden önce çalıştırılır, ölçüm esnasında açık kalır.
+- Orijinal ve alternatifler boyut bazında iç içe ölçülür, sıra dönüşümlü değiştirilir. Min–maks aralığı istatistiksel güven aralığı değildir; değişken/örtüşen ölçümler uyarıyla sunulur.
+- Hazırlık/gövde bağımsız tanı ölçümleridir, toplam süreyi birebir açıklayan parçalar olarak yorumlanmamalıdır. Çok kısa işler saat çözünürlüğünden ve ortam gürültüsünden etkilenir.
+- 0,5 saniyeyi aşan ısınmada o nokta tek örnekle gösterilir, varyantın daha büyük boyutları atlanır. Her Worker isteği 25 saniyede durdurulur. Motor yüklemesi için 90 saniye tanınır.
+- Bellek yalnızca Python'un izleyebildiği ek tahsislerdir; WebAssembly heap veya tarayıcının toplam belleği değildir. Desteklenmiyorsa açıkça "ölçülemedi" yazılır.
+- Animasyon gerçek satır izidir; paneller olay sırasına göre ilerler, anlamsal adımlar eşleştirilmez. Satır/olay sayısı işlem sayısı veya CPU maliyeti değildir.
+- Üç dönüşüm ailesi ve ilk üst seviye fonksiyon desteklenir. Üst seviyede import ve fonksiyon tanımları kullanılabilir. Asenkron fonksiyon, generator, sınıf ve karmaşık dinamik davranışlar kapsam dışıdır.
+- Worker iptal edilebilir bir çalıştırma ortamıdır, güvenlik sandbox'ı değildir. Uygulamanın kod analizi için backend'i yoktur; Pyodide CDN'den gelir. Kullanıcı kodu kendi başına ağ veya tarayıcı yetenekleri kullanabilir; güvenilmeyen kod çalıştırmayın.
+- Raporlar kodu ve test girdilerini içerir. Kod otomatik olarak kaydedilmez veya paylaşılmaz.
+
+## Kontroller
+
+```powershell
+python -m unittest discover -s tests -v
+node tests/test_logic.js
+node tests/test_engine.js
+```
+
+Python testleri analiz/doğrulama/ölçüm motorunu yerel CPython'da kontrol eder; Pyodide ortamındaki süreleri temsil etmez. JavaScript testleri girdi doğrulama, özetleme ve Worker yaşam döngüsünü kontrol eder.
+
+## Dosyalar
+
+- `python/core.py`: AST analizi, dönüşüm, doğrulama, senaryolar, ölçüm, satır izi.
+- `js/engine.js`: Worker, Pyodide, iptal ve zaman aşımı.
+- `js/ui.js`: deney akışı, sonuçlar ve dışa aktarma.
+- `js/anim.js`: gerçek satır izinin etkileşimli oynatıcısı.
+- `js/chart.js`: SVG grafikleri ve min–maks aralıkları.
+- `js/logic.js`: açıklamalar, senaryo adları ve saf yardımcılar.
+- `serve.py`, `Baslat.cmd`: yerel başlatma.
+- `docs/img/`: README ekran görüntüleri ve demo GIF'i.
+- `.github/workflows/pages.yml`: GitHub Pages yayını.
+
+## Sonraki ürün adımları
+
+1. **Karşı örneği küçültme:** davranış farkını oluşturan girdiyi mümkün olan daha küçük örneğe indir; kullanıcı hatayı birkaç elemanla anlayabilsin. Küçültme sonucu her adımda yeniden doğrulanmalı ve zaman bütçesiyle sınırlandırılmalı.
+2. **İş yükü haritası:** veri boyutu × sorgu sayısı ızgarasında hangi yapının avantajlı olduğunu gerçek ölçümlerle göster. Bellek bütçesi ve tekrar oranı ek boyutlar olabilir. Ölçülmemiş bölgelere kesin sonuç yazılmamalı.
+3. **Performans regresyon kapısı:** GitHub PR'larında aynı test sözleşmesiyle davranışı kontrol edip hız/bellek değişimini raporla. Gürültü için tekrar, ortam sabitleme ve karar eşikleri gerekir.
+4. **Maliyet modeli ve karar gerekçesi:** ölçümden türetilen kurulum + sorgu maliyetlerini kullanarak geçiş bölgesini tahmin et; modeli yeni ölçüm noktalarında doğrula. Tahminler ölçümlerden ayrı gösterilmeli.
+5. **Tekrarlanabilir deney dosyası:** JSON raporunu içeri alıp aynı kod, tohum, girdi ve ayarlarla yeniden çalıştır; ortam farklıysa bunu belirt. Dosyadan kod çalıştırma açık bir kullanıcı eylemi olmalı.
+
+Bu adımlar v2'de uygulanmış özellikler değil, sonraki geliştirme önerileridir.

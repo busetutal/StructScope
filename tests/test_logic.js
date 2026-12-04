@@ -1,0 +1,12 @@
+const assert=require('node:assert/strict');
+const {parseInput,summarize}=require('../js/logic.js');
+assert.deepEqual(parseInput('[[1,2],3]',2),[[1,2],3]);
+assert.throws(()=>parseInput('[1]',2));
+assert.throws(()=>parseInput('invalid',1));
+const a={pts:[{n:100,t:2,best:1.9,maximum:2.1,spread:.1}]};
+const b={pts:[{n:100,t:1,best:.9,maximum:1.1,spread:.2},{n:200,t:.5,best:.4,maximum:.6,spread:.4}]};
+assert.equal(summarize(a,b).ratio,2);
+assert.equal(summarize(a,b).n,100);
+assert.equal(summarize(a,b).overlap,false);
+assert.equal(summarize({pts:[]},b),null);
+console.log('Frontend logic tests passed.');
