@@ -4,7 +4,7 @@
 
 StructScope, bir Python fonksiyonundaki veri yapısı tercihlerini AST ile inceleyen, daha hızlı bir alternatif öneren ve bu öneriyi **önce davranış testleriyle doğrulayıp sonra gerçekten ölçen** bir tarayıcı uygulamasıdır. Python, Pyodide ile tarayıcının içinde çalışır; sunucu ya da kurulum gerekmez.
 
-> **Canlı demo:** _GitHub Pages yayına alındığında bağlantı buraya eklenecek._
+> **Canlı demo:** [busetutal.github.io/StructScope](https://busetutal.github.io/StructScope/) · İlk açılışta Python motoru (Pyodide) indirildiği için birkaç saniye sürebilir.
 
 ![StructScope demo: örnek seçilir, analiz çalışır, grafik ve satır izi oynatılır](docs/img/demo.gif)
 
