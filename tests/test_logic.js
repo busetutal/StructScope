@@ -84,3 +84,17 @@ console.log('Frontend logic tests passed.');
   assert.ok(st.join(' ').includes('hız ölçülmedi'));
   console.log('Phase 3 logic tests passed.');
 })().catch(e=>{console.error(e);process.exitCode=1;});
+
+// Phase 5: learning mode
+const {QUIZ, quizGrade, quizLevel} = require('../js/quiz.js');
+assert.equal(QUIZ.length, 10);
+for (const q of QUIZ) { assert.ok(q.options.length >= 2 && q.answer >= 0 && q.answer < q.options.length && q.why.length > 40, q.q); }
+let qg = quizGrade({0: 1, 1: 0});
+assert.deepEqual([qg.correct, qg.answered, qg.done, qg.wrong], [1, 2, false, [1]]);
+qg = quizGrade(Object.fromEntries(QUIZ.map((q, i) => [i, q.answer])));
+assert.ok(qg.done && qg.correct === 10 && !qg.wrong.length);
+assert.ok(quizLevel(10, 10).startsWith('Kusursuz'));
+assert.ok(quizLevel(3, 10).startsWith('Isınma'));
+const {PROBLEMS} = require('../js/problems.js');
+for (const [k, p] of Object.entries(PROBLEMS)) assert.ok(p.statement && p.src.startsWith('def ') && Array.isArray(p.input) && ['Kolay','Orta','Zor'].includes(p.level), k);
+console.log('Phase 5 logic tests passed.');
