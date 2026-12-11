@@ -12,7 +12,7 @@ import sys
 import time
 from collections import Counter, deque
 
-VERSION = '2.3.0'
+VERSION = '2.4.0'
 _sources = {}
 
 
@@ -617,6 +617,131 @@ def find_numpy(root, label=None):
 
 
 # ---------------------------------------------------------------------------
+# Algorithm patterns (advisory, never transformed automatically)
+# ---------------------------------------------------------------------------
+
+def _loop_key(loop):
+    """The sequence a for-loop walks over: `for x in a`, `for i in range(len(a))`, `range(i + 1, len(a))`."""
+    it = loop.iter
+    if isinstance(it, ast.Call) and _name(it.func, 'enumerate') and it.args:
+        it = it.args[0]
+    key = _target_key(it)
+    if key:
+        return key
+    if isinstance(it, ast.Call) and _name(it.func, 'range') and it.args:
+        last = it.args[-1] if len(it.args) <= 2 else it.args[1]
+        if isinstance(last, ast.Call) and _name(last.func, 'len') and len(last.args) == 1:
+            return _target_key(last.args[0])
+    return None
+
+
+def _mutated_in(body_nodes, key):
+    for n in body_nodes:
+        if isinstance(n, (ast.Name, ast.Attribute)) and _target_key(n) == key and isinstance(getattr(n, 'ctx', None), (ast.Store, ast.Del)):
+            return True
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and _target_key(n.func.value) == key and n.func.attr in (
+                'append', 'extend', 'insert', 'remove', 'pop', 'clear', 'sort', 'reverse', 'add', 'discard', 'update', 'popleft', 'appendleft'):
+            return True
+        if isinstance(n, ast.Subscript) and _target_key(n.value) == key and isinstance(n.ctx, (ast.Store, ast.Del)):
+            return True
+    return False
+
+
+def _advice(kind, name, node, where, before, after, lines_extra=None, **extra):
+    f = dict(kind=kind, name=name, where=where, lineNos=[node.lineno] + (lines_extra or []), safe=False, static=True,
+             inLoop=True, sourceParam=None, examples=[dict(line=node.lineno, before=before, after=after)],
+             reason='Algoritma önerisi: otomatik uygulanmaz ve doğrulanmaz.')
+    f.update(extra)
+    return f
+
+
+def find_algorithms(scope, src, where):
+    lines = src.splitlines()
+    line = lambda n: lines[n.lineno - 1].strip() if n.lineno <= len(lines) else ''
+    out, seen = [], set()
+    for outer in [n for n in _own_nodes(scope) if isinstance(n, ast.For)]:
+        okey = _loop_key(outer)
+        body = [x for b in outer.body for x in ast.walk(b)]
+        # 1) Nested loops over the same sequence: O(n²) pair search.
+        for inner in [n for n in body if isinstance(n, ast.For)]:
+            if okey and _loop_key(inner) == okey and ('pair', okey, outer.lineno) not in seen:
+                seen.add(('pair', okey, outer.lineno))
+                tests = [c for c in ast.walk(inner) if isinstance(c, ast.Compare) and len(c.ops) == 1 and isinstance(c.ops[0], ast.Eq)]
+                summ = any(isinstance(t.left, ast.BinOp) and isinstance(t.left.op, ast.Add) or
+                           any(isinstance(r, ast.BinOp) and isinstance(r.op, ast.Add) for r in t.comparators) for t in tests)
+                if summ:
+                    t = next(t for t in tests if isinstance(t.left, ast.BinOp) or isinstance(t.comparators[0], ast.BinOp))
+                    other = t.comparators[0] if isinstance(t.left, ast.BinOp) and isinstance(t.left.op, ast.Add) else t.left
+                    goal = ast.unparse(other) if not isinstance(other, ast.BinOp) else 'hedef'
+                    variant, after = 'sum', '\n'.join([
+                        'gorulen = {}',
+                        f'for i, eleman in enumerate({okey}):',
+                        f'    if {goal} - eleman in gorulen:',
+                        f'        ...  # çift bulundu: gorulen[{goal} - eleman], i',
+                        '    gorulen.setdefault(eleman, i)'])
+                elif tests:
+                    variant, after = 'equal', '\n'.join([
+                        'gorulen = set()',
+                        f'for eleman in {okey}:',
+                        '    if eleman in gorulen:',
+                        '        ...  # tekrar bulundu',
+                        '    gorulen.add(eleman)'])
+                else:
+                    variant, after = 'generic', '\n'.join([
+                        '# Her çifti denemek yerine:',
+                        '# - eşitlik/toplam aranıyorsa: sözlük veya küme ile tek geçiş',
+                        f'# - sıra/uzaklık aranıyorsa: {okey} bir kez sıralanıp iki işaretçi'])
+                out.append(_advice('nestedpair', okey, outer, where, line(outer) + ' / ' + line(inner), after,
+                                   [inner.lineno], variant=variant))
+        loop_nodes = body + [x for x in ast.walk(outer.iter)] + [x for x in ast.walk(outer.target)]
+        for n in body:
+            if not isinstance(n, ast.Call):
+                continue
+            # 2) Sorting inside a loop.
+            sort_key = None
+            if _name(n.func, 'sorted') and n.args:
+                sort_key = _target_key(n.args[0])
+            elif isinstance(n.func, ast.Attribute) and n.func.attr == 'sort' and not n.args:
+                sort_key = _target_key(n.func.value)
+                p = next((seq for seq in _stmt_lists(outer) for i, st in enumerate(seq)
+                          if isinstance(st, ast.Expr) and st.value is n and i > 0 and isinstance(seq[i - 1], ast.Expr)
+                          and _target_key(_method_call(seq[i - 1].value, 'append', 1)) == sort_key), None)
+                if p is not None:
+                    continue  # append + sort is reported as bisect.insort
+            if sort_key and ('sort', sort_key, n.lineno) not in seen and not _mutated_in([x for x in loop_nodes if x is not n], sort_key):
+                seen.add(('sort', sort_key, n.lineno))
+                out.append(_advice('sortinloop', sort_key, n, where, line(n), '\n'.join([
+                    '# Veri döngüde değişmiyorsa sıralamayı döngüden önce bir kez yap:',
+                    f'{sort_key.replace(".", "_")}_sirali = sorted({sort_key})',
+                    '# Değişiyorsa: en küçük/en büyük için heapq, sıralı ekleme için bisect.insort'])))
+                continue
+            # 3) min/max/sum of an unchanged collection recomputed every iteration.
+            if isinstance(n.func, ast.Name) and n.func.id in ('min', 'max', 'sum') and len(n.args) == 1 and not n.keywords:
+                key = _target_key(n.args[0])
+                if key and not _mutated_in(loop_nodes, key) and ('agg', key, n.func.id, n.lineno) not in seen:
+                    seen.add(('agg', key, n.func.id, n.lineno))
+                    var = {'min': 'en_kucuk', 'max': 'en_buyuk', 'sum': 'toplam'}[n.func.id]
+                    out.append(_advice('aggloop', key, n, where, line(n), '\n'.join([
+                        f'{var} = {n.func.id}({key})  # döngüden önce bir kez',
+                        f'... {var} ...  # döngünün içinde']), func=n.func.id))
+    # 3b) The same inside comprehensions: [x / max(a) for x in a]
+    for comp in [n for n in _own_nodes(scope) if isinstance(n, (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp))]:
+        parts = [comp.key, comp.value] if isinstance(comp, ast.DictComp) else [comp.elt]
+        parts += [c for g in comp.generators for c in g.ifs + [g.target]]
+        nodes = [x for p in parts for x in ast.walk(p)]
+        for n in nodes:
+            if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in ('min', 'max', 'sum') and len(n.args) == 1 and not n.keywords:
+                key = _target_key(n.args[0])
+                if key and not _mutated_in(nodes, key) and ('agg', key, n.func.id, n.lineno) not in seen:
+                    seen.add(('agg', key, n.func.id, n.lineno))
+                    var = {'min': 'en_kucuk', 'max': 'en_buyuk', 'sum': 'toplam'}[n.func.id]
+                    out.append(_advice('aggloop', key, n, where, line(n), '\n'.join([
+                        f'{var} = {n.func.id}({key})  # ifadeden önce bir kez',
+                        f'... {var} ...  # liste üreteci içinde']), func=n.func.id))
+    return out
+
+
+# ---------------------------------------------------------------------------
 # Static mode: suggestions for real-world code that cannot be executed here
 # ---------------------------------------------------------------------------
 
@@ -641,10 +766,13 @@ def _known_fast(tree):
     for n in ast.walk(tree):
         if isinstance(n, (ast.Assign, ast.AnnAssign)):
             targets = n.targets if isinstance(n, ast.Assign) else [n.target]
-            v = n.value
-            is_fast = isinstance(v, (ast.Set, ast.Dict, ast.SetComp, ast.DictComp)) or (
-                isinstance(v, ast.Call) and isinstance(v.func, ast.Name) and v.func.id in ('set', 'frozenset', 'dict', 'Counter', 'defaultdict', 'range'))
-            for t in targets:
+            pairs = [(t, n.value) for t in targets]
+            # a, b = [], set()  →  pair each target with its own value
+            pairs = [(ta, va) for t, v in pairs for ta, va in (
+                zip(t.elts, v.elts) if isinstance(t, ast.Tuple) and isinstance(v, ast.Tuple) and len(t.elts) == len(v.elts) else [(t, v)])]
+            for t, v in pairs:
+                is_fast = isinstance(v, (ast.Set, ast.Dict, ast.SetComp, ast.DictComp)) or (
+                    isinstance(v, ast.Call) and isinstance(v.func, ast.Name) and v.func.id in ('set', 'frozenset', 'dict', 'Counter', 'defaultdict', 'range'))
                 if _target_key(t) and is_fast:
                     fast.add(_target_key(t))
     return fast
@@ -727,6 +855,8 @@ def static_scan(tree, src):
                     if src_key and _target_key(_method_call(b.value, 'remove', 1)) == src_key:
                         add('heap', src_key, a, where, lines[a.lineno - 1].strip() + ' / ' + lines[b.lineno - 1].strip(),
                             f'import heapq\nheapq.heapify({src_key})  # bir kez\n{ast.unparse(a.targets[0])} = heapq.heappop({src_key})')
+        for f in find_algorithms(scope, src, where):
+            found[(f['kind'], f['name'], where, f['lineNos'][0])] = f
         if scope is not tree:
             for f in find_numpy(scope, where):
                 f.update(static=True, examples=[dict(line=f['lineNos'][0], before=lines[f['lineNos'][0] - 1].strip(), after=f['hint'])])
@@ -782,6 +912,7 @@ def analyze(src):
     for finder in (find_index, find_insort, find_heap, find_slots):
         findings += finder(tree, fn, params)
     findings += find_numpy(fn, fn.name)
+    findings += find_algorithms(fn, src, fn.name)
     for i, f in enumerate(findings):
         f['id'] = 'f' + str(i)
     return dict(mode='run', modeReason=None, normSrc=norm,

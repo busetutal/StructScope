@@ -21,6 +21,11 @@ StructScope, bir Python fonksiyonundaki veri yapısı tercihlerini AST ile incel
 | Çok sayıda küçük nesne | `__slots__` | nesne başına daha az bellek |
 | Sayısal döngü | `numpy` (yalnızca öneri) | vektörel işlem |
 | Döngüde `metin += ...` | `"".join(...)` (statik öneri) | daha az kopyalama |
+| Aynı dizide iç içe iki döngüyle çift/tekrar arama | sözlük veya küme ile tek geçiş (algoritma önerisi) | O(n²) → ortalama O(n) |
+| Döngünün her turunda `sorted(liste)` / `liste.sort()` | döngüden önce bir kez sırala (algoritma önerisi) | O(k × n log n) → O(n log n) |
+| Döngüde değişmeyen dizinin `min`/`max`/`sum`'ı | döngüden önce bir kez hesapla (algoritma önerisi) | O(n²) → O(n) |
+
+**Editörde ve PR'da da çalışır:** aynı analiz [komut satırından](#komut-satırı), bir [GitHub Action](#github-action) olarak her PR'da satır içi uyarı biçiminde ve bir [VS Code eklentisi](#vs-code-eklentisi) olarak kaydetme anında çalışır. Hiçbiri kodu çalıştırmaz veya değiştirmez.
 
 **İki çalışma modu var:**
 
@@ -42,6 +47,8 @@ Her öneri için:
 9. **Paylaşım bağlantısı:** kod, girdi ve sonuçlar sıkıştırılıp bağlantının `#` kısmına yerleştirilir. Bağlantıyı açan kişi aynı raporu (grafikler, ısı haritası, kazanan haritası dahil) kendi tarayıcısında görür; sunucuya hiçbir şey yüklenmez.
 10. **Enerji ve bulut maliyeti tahmini:** ölçülen süre, günlük çağrı sayısı, çekirdek gücü, vCPU saat ücreti ve emisyon faktörüyle aylık CPU saati, kWh, dolar ve kg CO₂'ye çevrilir. Varsayımlar sayfada değiştirilebilir.
 11. **Dışa aktarma:** JSON, CSV, bağımsız HTML rapor ve kopyalanabilir özet.
+12. **Algoritma kalıbı önerileri:** veri yapısının ötesinde, yaklaşımın kendisi yavaşsa (iç içe döngüyle çift arama, döngüde sıralama, döngüde tekrar hesaplanan min/max/sum) gerçek değişken adlarıyla yazılmış tek geçişli bir taslak önerilir. Bunlar davranışı değiştirebileceği için otomatik uygulanmaz ve "algoritma önerisi" olarak işaretlenir.
+13. **Geliştirici araçları:** komut satırı tarayıcısı, PR'da satır içi uyarı yazan GitHub Action ve VS Code eklentisi (aşağıda).
 
 ## Ekran görüntüleri
 
@@ -94,6 +101,73 @@ Her öneri için:
 ![Giriş ekranı: hazır örnekler, Python fonksiyonu, JSON test girdisi ve ölçüm ayarları](docs/img/giris.png)
 
 </details>
+
+## Geliştirici araçları
+
+Tarayıcıdaki statik analiz, Python 3.9+ dışında hiçbir bağımlılık olmadan üç yerde daha kullanılabilir. Üçü de yalnızca uyarır; kodu çalıştırmaz ve değiştirmez.
+
+### Komut satırı
+
+```bash
+python python/structscope_cli.py src/ app.py                  # okunabilir çıktı
+python python/structscope_cli.py --format json src/           # JSON
+python python/structscope_cli.py --format github src/         # GitHub Actions uyarıları
+python python/structscope_cli.py --fail-on-findings --exclude "tests/*" .
+```
+
+Örnek çıktı ([examples/yavas_kod.py](examples/yavas_kod.py)):
+
+```text
+examples/yavas_kod.py:10: Döngüde liste üyeliği → set (O(n) → ortalama O(1) / arama). `premium` · ortak_kullanicilar
+examples/yavas_kod.py:23: İç içe döngüde çift arama → sözlük / küme ile tek geçiş (O(n²) → ortalama O(n)). `fiyatlar` · iki_toplam · algoritma önerisi, otomatik uygulanmaz
+    öneri: gorulen = {}
+           for i, eleman in enumerate(fiyatlar):
+               if butce - eleman in gorulen:
+                   ...  # çift bulundu: gorulen[butce - eleman], i
+               gorulen.setdefault(eleman, i)
+```
+
+### GitHub Action
+
+Bir PR açıldığında yalnızca **değişen** `.py` dosyalarını tarar, bulguları PR'ın "Files changed" sekmesinde ilgili satıra uyarı olarak yazar ve iş özetine bir tablo ekler.
+
+```yaml
+# .github/workflows/structscope.yml
+on: pull_request
+permissions:
+  contents: read
+  pull-requests: read
+jobs:
+  structscope:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: busetutal/StructScope@main
+        with:
+          exclude: |
+            tests/*
+          fail-on-findings: 'false'   # 'true' yapılırsa öneri bulununca PR kontrolü kırmızı olur
+```
+
+| Girdi | Varsayılan | Açıklama |
+|---|---|---|
+| `paths` | boş | Taranacak dosya/klasörler. Boşsa PR'da değişen dosyalar, diğer olaylarda bütün depo. |
+| `exclude` | boş | Atlanacak kalıplar, satır başına bir tane. |
+| `fail-on-findings` | `false` | Öneri bulunursa adımı başarısız yap. |
+
+Çıktı: `findings` (öneri sayısı). Bu depo, Action'ı her PR'da kendi örnek dosyası üzerinde dener (`.github/workflows/structscope.yml`).
+
+### VS Code eklentisi
+
+[`vscode-extension/`](vscode-extension/) klasöründe. Python dosyası açılınca ve kaydedilince tarar; bulgular editörde dalgalı çizgi, "Problems" panelinde uyarı olarak görünür ve üzerine gelince önerilen taslak gösterilir.
+
+```bash
+cd vscode-extension
+npm run package                                  # structscope-0.1.0.vsix
+code --install-extension structscope-0.1.0.vsix
+```
+
+Paketlenmiş `.vsix`, her PR'da GitHub Actions çıktısı (artifact) olarak da üretilir.
 
 ## Mimari
 
@@ -227,6 +301,7 @@ Depo GitHub'a yüklendikten sonra **Settings → Pages → Build and deployment 
 python -m unittest discover -s tests -v
 node tests/test_logic.js
 node tests/test_engine.js
+cd vscode-extension && npm test
 ```
 
 Python testleri analiz/doğrulama/ölçüm motorunu yerel CPython'da kontrol eder; Pyodide ortamındaki süreleri temsil etmez. JavaScript testleri girdi doğrulama, özetleme ve Worker yaşam döngüsünü kontrol eder.
@@ -241,16 +316,21 @@ Python testleri analiz/doğrulama/ölçüm motorunu yerel CPython'da kontrol ede
 - `js/logic.js`: açıklamalar, "Neden?" metinleri, büyüme tahmini, satır farkı ve saf yardımcılar.
 - `js/languages.js`: dil kaydı; yeni bir dil buraya eklenir.
 - `docs/MIMARI.md`: dil bağımsız protokol ve yeni dil ekleme adımları.
+- `python/structscope_cli.py`: komut satırı tarayıcısı (metin, JSON, GitHub uyarıları, Markdown özet).
+- `action.yml`: GitHub Action tanımı.
+- `vscode-extension/`: VS Code eklentisi (analizciyi paketlerken `python/` klasöründen kopyalar).
+- `examples/yavas_kod.py`: araçların yakaladığı kalıpları gösteren örnek dosya.
 - `tests/fixtures/`: gerçek hayattan etkileşimli program örneği (statik mod testi).
 - `serve.py`, `Baslat.cmd`: yerel başlatma.
 - `docs/img/`: README ekran görüntüleri ve demo GIF'i.
 - `.github/workflows/pages.yml`: GitHub Pages yayını.
+- `.github/workflows/structscope.yml`: Action'ın kendi kendine denenmesi ve VS Code eklentisinin test edilip paketlenmesi.
 
 ## Sonraki ürün adımları
 
 1. **Karşı örneği küçültme:** davranış farkını oluşturan girdiyi mümkün olan daha küçük örneğe indir; kullanıcı hatayı birkaç elemanla anlayabilsin. Küçültme sonucu her adımda yeniden doğrulanmalı ve zaman bütçesiyle sınırlandırılmalı.
 2. **İş yükü haritası:** ~~veri boyutu × sorgu sayısı ızgarası~~ v2.2'de "Kazanan haritası" olarak eklendi. Bellek bütçesi ve tekrar oranı ek boyutlar olabilir.
-3. **Performans regresyon kapısı:** GitHub PR'larında aynı test sözleşmesiyle davranışı kontrol edip hız/bellek değişimini raporla. Gürültü için tekrar, ortam sabitleme ve karar eşikleri gerekir.
+3. **Performans regresyon kapısı:** ~~PR'da statik uyarı~~ v2.4'te GitHub Action olarak eklendi. Sonraki adım: GitHub PR'larında aynı test sözleşmesiyle davranışı kontrol edip hız/bellek değişimini raporla. Gürültü için tekrar, ortam sabitleme ve karar eşikleri gerekir.
 4. **Maliyet modeli ve karar gerekçesi:** ölçümden türetilen kurulum + sorgu maliyetlerini kullanarak geçiş bölgesini tahmin et; modeli yeni ölçüm noktalarında doğrula. Tahminler ölçümlerden ayrı gösterilmeli.
 5. **Tekrarlanabilir deney dosyası:** JSON raporunu içeri alıp aynı kod, tohum, girdi ve ayarlarla yeniden çalıştır; ortam farklıysa bunu belirt. Dosyadan kod çalıştırma açık bir kullanıcı eylemi olmalı.
 

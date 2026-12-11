@@ -1,0 +1,5 @@
+test/**
+scripts/**
+**/__pycache__/**
+*.vsix
+.gitignore

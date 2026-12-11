@@ -1,0 +1,37 @@
+{
+  "name": "structscope",
+  "displayName": "StructScope",
+  "description": "Python kodunda yavaş veri yapısı ve algoritma kalıplarını editörde işaretler. Kodu çalıştırmaz, değiştirmez.",
+  "version": "0.1.0",
+  "publisher": "busetutal",
+  "repository": {"type": "git", "url": "https://github.com/busetutal/StructScope"},
+  "homepage": "https://busetutal.github.io/StructScope/",
+  "engines": {"vscode": "^1.85.0"},
+  "categories": ["Linters", "Programming Languages"],
+  "keywords": ["python", "performance", "data structures", "big-o", "linter"],
+  "icon": "icon.png",
+  "activationEvents": ["onLanguage:python"],
+  "main": "./extension.js",
+  "contributes": {
+    "commands": [
+      {"command": "structscope.scanFile", "title": "StructScope: Bu dosyayı tara"},
+      {"command": "structscope.clear", "title": "StructScope: Uyarıları temizle"},
+      {"command": "structscope.openWeb", "title": "StructScope: Ölçüm sayfasını aç"}
+    ],
+    "configuration": {
+      "title": "StructScope",
+      "properties": {
+        "structscope.pythonPath": {"type": "string", "default": "", "description": "Python yorumlayıcısı. Boşsa python3, python ve py sırayla denenir."},
+        "structscope.scanOnSave": {"type": "boolean", "default": true, "description": "Python dosyası kaydedilince tara."},
+        "structscope.scanOnOpen": {"type": "boolean", "default": true, "description": "Python dosyası açılınca tara."},
+        "structscope.severity": {"type": "string", "enum": ["warning", "information", "hint"], "default": "warning", "description": "Uyarıların editörde görünme düzeyi."}
+      }
+    }
+  },
+  "scripts": {
+    "copy-python": "node scripts/copy-python.js",
+    "vscode:prepublish": "node scripts/copy-python.js",
+    "test": "node scripts/copy-python.js && node test/test_diagnostics.js && node test/test_extension_mock.js",
+    "package": "npx --yes @vscode/vsce package --skip-license"
+  }
+}

@@ -25,7 +25,16 @@ const META = {
     caveats:['numpy türleri (int64/float64) Python sayılarından farklıdır; büyük tamsayılar taşabilir.','Kayan nokta toplamları farklı sırayla yapıldığından son basamaklar değişebilir.','Küçük listelerde dönüşüm maliyeti kazancı aşabilir.']},
   strjoin: {title:'Döngüde metin birleştirme',altName:'str.join',cx:['O(n²) kopyalama riski','O(n)'],
     why:'Metinler değiştirilemez; döngüde s += ... her seferinde yeni bir metin oluşturabilir. Parçaları listede toplayıp sonda "".join ile birleştirmek toplam kopyalamayı doğrusal tutar.',
-    caveats:['CPython bazı durumlarda += işlemini yerinde hızlandırır; fark küçük metinlerde görünmeyebilir.']}
+    caveats:['CPython bazı durumlarda += işlemini yerinde hızlandırır; fark küçük metinlerde görünmeyebilir.']},
+  nestedpair: {title:'İç içe döngüde çift arama',altName:'sözlük / küme ile tek geçiş',cx:['O(n²)','O(n) ortalama'],algo:true,
+    why:'Aynı dizi üzerinde iç içe iki döngü, her elemanı diğer bütün elemanlarla karşılaştırır: n eleman için yaklaşık n²/2 deneme. Aranan şey eşitlik veya hedef toplam ise, görülen değerleri bir sözlükte/kümede tutup diziyi tek kez gezmek yeterlidir.',
+    caveats:['Bu bir algoritma önerisidir; kod otomatik değiştirilmez ve davranış testi yapılmaz.','Elemanlar hashlenebilir olmalı.','Bulunan çiftlerin sırası veya hangi çiftin önce bulunduğu değişebilir; sonucu kendin karşılaştır.']},
+  sortinloop: {title:'Döngü içinde sıralama',altName:'döngü dışında bir kez sırala',cx:['O(k × n log n)','O(n log n) + O(k)'],algo:true,
+    why:'Sıralama O(n log n) maliyetlidir. Döngünün her turunda aynı veri yeniden sıralanıyorsa, sıralamayı döngüden önce bir kez yapmak k turdaki tekrarı ortadan kaldırır. Veri döngüde değişiyorsa heapq veya bisect daha uygun olabilir.',
+    caveats:['Bu bir algoritma önerisidir; kod otomatik değiştirilmez.','Veri döngü içinde değişiyorsa önceden sıralanmış kopya eskir.']},
+  aggloop: {title:'Döngüde tekrar hesaplanan min/max/sum',altName:'döngüden önce bir kez hesapla',cx:['O(n) / tur → O(n²)','O(n) bir kez'],algo:true,
+    why:'min, max ve sum bütün diziyi tarar. Dizi döngü içinde değişmiyorsa sonuç her turda aynıdır; değeri döngüden önce bir kez hesaplayıp değişkende tutmak gereksiz taramaları kaldırır.',
+    caveats:['Bu bir algoritma önerisidir; kod otomatik değiştirilmez.','Dizi başka bir fonksiyon çağrısıyla dolaylı olarak değişiyorsa öneri geçersizdir.']}
 };
 
 // Finding-specific "why" text: names the variable, the lines and why it matters here.
@@ -44,6 +53,9 @@ function explain(f) {
     case 'slots': return `${lines}: \`${f.className || f.name}\` sınıfından nesneler oluşturuluyor${f.attrs?.length ? ' (alanlar: ' + f.attrs.join(', ') + ')' : ''}. Her nesne alanlarını ayrı bir sözlükte tutuyor.${loop} __slots__ nesne başına belleği azaltır.`;
     case 'numpy': return `${where}${lines}: ${n} üzerindeki sayısal işlem eleman eleman Python döngüsüyle yapılıyor. numpy ile aynı hesap tek vektörel işlemle yapılabilir.`;
     case 'strjoin': return `${where}${lines}: ${n} metni döngüde += ile büyütülüyor. Parçaları listede toplayıp sonda birleştirmek daha az kopyalama yapar.`;
+    case 'nestedpair': return `${where}${lines}: ${n} üzerinde iç içe iki döngü var; her eleman diğer elemanlarla tek tek karşılaştırılıyor (yaklaşık n² deneme).${f.variant==='sum' ? ' İki elemanın toplamı bir hedefle karşılaştırılıyor: görülen değerleri sözlükte tutup her eleman için `hedef - x` değerine bakmak tek geçişte aynı çiftleri bulur.' : f.variant==='equal' ? ' Elemanlar eşitlik için karşılaştırılıyor: görülen değerleri bir kümede tutmak tekrarları tek geçişte bulur.' : ' Ne arandığına göre sözlük/küme ile tek geçiş ya da sıralayıp iki işaretçi yöntemi çoğu zaman yeterlidir.'}`;
+    case 'sortinloop': return `${where}${lines}: ${n} döngünün her turunda yeniden sıralanıyor. Veri turlar arasında değişmiyorsa sıralamayı döngüden önce bir kez yapmak yeterlidir.`;
+    case 'aggloop': return `${where}${lines}: ${f.func || 'min/max/sum'}(${f.name}) döngünün her turunda yeniden hesaplanıyor ve her seferinde ${n} baştan sona taranıyor. ${n} döngüde değişmediği için sonuç hep aynı; döngüden önce bir kez hesapla.`;
     default: return META[f.kind]?.why || '';
   }
 }

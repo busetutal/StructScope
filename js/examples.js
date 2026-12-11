@@ -54,6 +54,13 @@ def noktalar(data):
     for x in data:
         toplam += x * x
     return toplam`,input:[[1,2,3]]},
+  'Eşit çiftler (algoritma)': {cat:'Öneri',tag:'O(n²) → O(n)',desc:'Her eleman diğer bütün elemanlarla karşılaştırılıyor; tek geçişli yöntem önerilir.',src:`def esit_ciftler(data):
+    adet = 0
+    for i in range(len(data)):
+        for j in range(i + 1, len(data)):
+            if data[i] == data[j]:
+                adet += 1
+    return adet`,input:[[3,1,3,2,1,3]]},
   'Program (statik mod)': {cat:'Statik',tag:'input() + sınıf',desc:'Etkileşimli bir program; çalıştırılmadan incelenir.',src:`class Sepet:
     def __init__(self):
         self.urunler = []
