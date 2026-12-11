@@ -35,10 +35,28 @@ Her öneri için:
 2. **Doğrulama:** dönüş değeri, parametrelerin çağrı sonrası durumu, stdout ve hata davranışı; kullanıcı girdisi, 6 uç durum ve 8 sabit tohumlu örnekte karşılaştırılır. Fark varsa karşı örnek gösterilir ve hız önerisi reddedilir.
 3. **Ölçüm:** bir ısınma + beş tekrar, medyan ve min–maks aralığı, beş farklı veri dağılımı, ek bellek (tracemalloc).
 4. **Açıklama:** koda özel "Neden?" metni (hangi değişken, hangi satır, neden yavaş), önce/sonra kod farkı (koda uygulanmaz) ve gerçek Python satır izi.
-5. **Büyüme tahmini:** farklı boyutlardaki ölçümlerin log–log eğiminden ampirik Big-O tahmini (ör. "orijinal ≈ O(n²), eğim 1.94").
-6. **Dışa aktarma:** JSON, CSV, bağımsız HTML rapor ve kopyalanabilir özet.
+5. **Büyüme tahmini ve ölçek simülasyonu:** farklı boyutlardaki ölçümlerin log–log eğiminden ampirik Big-O tahmini (ör. "orijinal ≈ O(n²), eğim 1.94") ve bu eğrinin 100 bin, 1 milyon veya 10 milyon kayda uzatılması ("1 milyon kayıtta ne olur?"). Simülasyon açıkça "tahmin" olarak işaretlenir.
+6. **Satır bazlı ısı haritası:** her satırın süre payı ve kaç kez çalıştığı, orijinal ve alternatif yan yana. Darboğaz satırı tek bakışta görünür.
+7. **Kazanan haritası:** ilk parametrenin boyutu (çoğu zaman sorgu sayısı) × veri boyutu ızgarasında, ya da veri dağılımı × boyut ızgarasında, hangi sürümün nerede kazandığı gerçek ölçümlerle gösterilir. Örneğin tek sorguda `set` kurmak orijinalden yavaştır; 10 sorgudan itibaren `set` kazanır.
+8. **Dışa aktarma:** JSON, CSV, bağımsız HTML rapor ve kopyalanabilir özet.
 
 ## Ekran görüntüleri
+
+**Örnek galerisi.** Her kalıp için açıklamalı, tek tıkla yüklenen örnekler.
+
+![Örnek galerisi: kategori, kalıp etiketi ve kısa açıklamalı kartlar](docs/img/galeri.png)
+
+**Satır ısı haritası.** Orijinalde sürenin %87'si `if x in b:` satırında; alternatifte yük satırlara dağılıyor.
+
+![Satır bazlı darboğaz ısı haritası: orijinal ve alternatif kod, her satırda süre payı ve çalışma sayısı](docs/img/isi-haritasi.png)
+
+**Kazanan haritası.** Tek sorguda orijinal daha hızlı, 10 sorgudan itibaren `set` kazanıyor ve fark büyüdükçe büyüyor.
+
+![Kazanan haritası: sorgu sayısı × veri boyutu ızgarası, hücrelerde süre oranı ve kazanan](docs/img/kazanan-haritasi.png)
+
+**Ölçek simülasyonu.** Ölçülen eğri 1 milyon kayda uzatılır; sonuç ölçüm değil tahmindir.
+
+![Ölçek simülasyonu: 1 milyon kayıt için orijinal ve alternatif tahmini süreler](docs/img/olcek-simulasyonu.png)
 
 **Ölçüm sonucu.** Döngü içindeki liste üyeliği `set` ile değiştirildiğinde, 15 testte davranış eşleşti ve n = 3.000'de medyan süre yaklaşık 300 kat düştü (Pyodide, tek bir ölçüm; sonuç cihaza göre değişir).
 
@@ -153,7 +171,7 @@ Depo GitHub'a yüklendikten sonra **Settings → Pages → Build and deployment 
 
 1. **Özel JSON test girdisi:** dış listedeki her değer bir fonksiyon parametresidir. Liste, sayı, metin, sözlük gibi JSON değerleri kullanılabilir. Özel girdi doğrulamada, animasyonda ve seçilirse ölçümde kullanılır.
 2. **İş yükleri:** rastgele, çok tekrar eden, benzersiz, sıralı ve listelerin birbirinden ayrık olduğu senaryolar. Bütün senaryolar tek deneyde çalıştırılabilir. En az iki parametreli fonksiyonlarda ilk listeyi tek elemana düşürerek az sorgulu iş yükü oluşturulabilir. Otomatik senaryolarda parametreler tamsayı listesidir; diğer parametre türleri için yalnızca özel girdi modunu seçin.
-3. **Ayrıntılı ölçüm:** bir ısınma, beş tekrar, medyan, min–maks aralıkları, ham süreler, mevcut ortamda desteklenirse tracemalloc ek bellek ölçümü. Alternatifin hazırlığı ve gövdesi ayrıca ölçülür. Yerel büyüyen set için bu ayrıştırma uygulanmaz.
+3. **Ayrıntılı ölçüm:** bir ısınma, beş tekrar, medyan (2 ms'den kısa çağrılar tek ölçüm içinde birden çok kez, her biri taze girdi kopyasıyla çalıştırılıp ortalanır; böylece tarayıcı zamanlayıcısının ~0,1 ms adımı sonucu bozmaz), min–maks aralıkları, ham süreler, mevcut ortamda desteklenirse tracemalloc ek bellek ölçümü. Alternatifin hazırlığı ve gövdesi ayrıca ölçülür. Yerel büyüyen set için bu ayrıştırma uygulanmaz.
 4. **Gerçek satır izleri:** kullanıcının özel girdisiyle orijinal ve alternatif fonksiyonların satır numaraları ve değişken durumları. Duraklatma, önceki/sonraki adım, hız ayarı ve zaman sürgüsü. En fazla 160 olay.
 5. **Dışa aktarma:** JSON (kod, girdiler, ortam, ham süreler ve test sonuçları), CSV (ölçümler), bağımsız HTML (grafikler ve ayrıntılar) ve kopyalanabilir özet.
 
@@ -172,6 +190,9 @@ Depo GitHub'a yüklendikten sonra **Settings → Pages → Build and deployment 
 
 ## Yöntem ve sınırlar
 
+- Isı haritası `sys.settrace` ile tek bir izlenen çalıştırmadan (n ≤ 1.000) hesaplanır. İzleyici kodu yavaşlattığı için yalnızca satırların göreli payı anlamlıdır. Bir satırdaki çağrıların maliyeti o satıra yazılır. İzleme 3 saniye veya 400.000 olayda kesilir ve bu durum belirtilir.
+- Kazanan haritasında hücre başına 1 ısınma + 3 ölçüm yapılır ve hücre başına süre sınırı 0,25 saniyedir. Aralıklar örtüşüyorsa veya oran 1,15'in altındaysa "fark yok" yazılır.
+- Ölçek simülasyonu yalnızca güvenilir uyumlu (R² ≥ 0,9) eğrilerden yapılır ve ölçülen aralığın dışına çıkan bir tahmindir. Önbellek, bellek yetmezliği ve çöp toplayıcı etkileri modellenmez.
 - Doğrulama: kullanıcı girdisi + 6 uç durum + 8 sabit tohumlu örnek. Testleri geçmek tüm girdiler için eşdeğerlik ispatı değildir. Yalnızca test edilmiş davranış hakkında kanıt sunar.
 - Her zaman ölçümü yeni girdi kopyası kullanır; kopyalama, girdi üretimi ve kod yükleme zamanlamanın dışındadır. Veri yapısı kurma maliyeti toplam süreye dahildir. GC ölçümden önce çalıştırılır, ölçüm esnasında açık kalır.
 - Orijinal ve alternatifler boyut bazında iç içe ölçülür, sıra dönüşümlü değiştirilir. Min–maks aralığı istatistiksel güven aralığı değildir; değişken/örtüşen ölçümler uyarıyla sunulur.
@@ -214,7 +235,7 @@ Python testleri analiz/doğrulama/ölçüm motorunu yerel CPython'da kontrol ede
 ## Sonraki ürün adımları
 
 1. **Karşı örneği küçültme:** davranış farkını oluşturan girdiyi mümkün olan daha küçük örneğe indir; kullanıcı hatayı birkaç elemanla anlayabilsin. Küçültme sonucu her adımda yeniden doğrulanmalı ve zaman bütçesiyle sınırlandırılmalı.
-2. **İş yükü haritası:** veri boyutu × sorgu sayısı ızgarasında hangi yapının avantajlı olduğunu gerçek ölçümlerle göster. Bellek bütçesi ve tekrar oranı ek boyutlar olabilir. Ölçülmemiş bölgelere kesin sonuç yazılmamalı.
+2. **İş yükü haritası:** ~~veri boyutu × sorgu sayısı ızgarası~~ v2.2'de "Kazanan haritası" olarak eklendi. Bellek bütçesi ve tekrar oranı ek boyutlar olabilir.
 3. **Performans regresyon kapısı:** GitHub PR'larında aynı test sözleşmesiyle davranışı kontrol edip hız/bellek değişimini raporla. Gürültü için tekrar, ortam sabitleme ve karar eşikleri gerekir.
 4. **Maliyet modeli ve karar gerekçesi:** ölçümden türetilen kurulum + sorgu maliyetlerini kullanarak geçiş bölgesini tahmin et; modeli yeni ölçüm noktalarında doğrula. Tahminler ölçümlerden ayrı gösterilmeli.
 5. **Tekrarlanabilir deney dosyası:** JSON raporunu içeri alıp aynı kod, tohum, girdi ve ayarlarla yeniden çalıştır; ortam farklıysa bunu belirt. Dosyadan kod çalıştırma açık bir kullanıcı eylemi olmalı.

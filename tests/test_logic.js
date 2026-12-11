@@ -36,4 +36,21 @@ assert.equal(cleanError('Traceback (most recent call last):\n  File "x", line 1\
 assert.equal(cleanError('tek satır'),'tek satır');
 assert.equal(readyLanguages().length,1);
 assert.equal(LANGUAGES.python.runtime,'pyodide');
+// Growth uses repeated inner calls: tiny per-call times count when the timed sample is long enough
+assert.equal(estimateGrowth([100,300,1000,3000].map(n=>({n,t:1e-8*n,inner:200}))).label.startsWith('O(n)'),true);
+assert.equal(estimateGrowth([100,300,1000,3000].map(n=>({n,t:1e-8*n,inner:1}))),null);
+
+// Scale simulation and winner cells
+const {extrapolate,classifyCell,heatLines,fmtLong}=require('../js/logic.js');
+const g=estimateGrowth([1000,3000,10000].map(n=>({n,t:1e-8*n*n})));
+assert.ok(Math.abs(extrapolate(g,1e6).t-1e4)/1e4<1e-6);
+assert.equal(extrapolate(g,1e6).far,false);assert.equal(extrapolate(g,1e7).far,true);
+assert.equal(extrapolate({...g,reliable:false},1e6),null);
+assert.equal(fmtLong(30),null);assert.equal(fmtLong(600),'10.0 dk');assert.equal(fmtLong(7200),'2.0 saat');
+assert.equal(classifyCell({t:2,best:1.9,maximum:2.1},{t:1,best:.9,maximum:1.1}).kind,'alt');
+assert.equal(classifyCell({t:1,best:.9,maximum:1.1},{t:3,best:2.9,maximum:3.1}).kind,'orig');
+assert.equal(classifyCell({t:1,best:.9,maximum:1.2},{t:1.05,best:1,maximum:1.1}).kind,'tie');
+assert.equal(classifyCell({t:1,over:true},{t:.1,best:.1,maximum:.1}).bound,true);
+assert.equal(classifyCell(null,{t:1}).kind,'none');
+assert.equal(heatLines({lines:[{line:3,share:.2,hits:5},{line:4,share:.7,hits:9}]}).top.line,4);
 console.log('Frontend logic tests passed.');

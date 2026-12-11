@@ -12,7 +12,7 @@ import sys
 import time
 from collections import Counter, deque
 
-VERSION = '2.1.0'
+VERSION = '2.2.0'
 _sources = {}
 
 
@@ -864,10 +864,16 @@ def verify(src, alt, fname, cases):
 
 
 def make_args(n, k, seed, scenario='random', queries='many'):
+    """queries: 'many' (all lists size n), 'one' (first list size 1) or an int (first list size)."""
     rnd = random.Random(seed)
     values = []
     for p in range(k):
-        size = 1 if queries == 'one' and k > 1 and p == 0 else n
+        size = n
+        if k > 1 and p == 0:
+            if queries == 'one':
+                size = 1
+            elif isinstance(queries, int) and not isinstance(queries, bool):
+                size = queries
         if scenario == 'repeated':
             arr = [rnd.randrange(5) for _ in range(size)]
         elif scenario == 'unique':
@@ -891,24 +897,40 @@ def test_cases(k, custom, scenario, queries):
     return cases
 
 
+TARGET_SAMPLE = 0.002   # aim for at least 2 ms per sample, well above the browser timer step (~0.1 ms)
+MAX_INNER = 200
+MAX_COPY_ITEMS = 2_000_000
+
+
+def _size_of(args):
+    return sum(len(a) if isinstance(a, (list, tuple, dict, set, str)) else 1 for a in args)
+
+
 def _measure(fn, args, repeats, cap):
-    def call():
-        a = copy.deepcopy(args)
+    def call(inner=1):
+        # Fresh input copies are made before the timer starts; copying is not measured.
+        copies = [copy.deepcopy(args) for _ in range(inner)]
         out = LimitedOutput()
         with contextlib.redirect_stdout(out):
             start = time.perf_counter()
-            fn(*a)
-            return time.perf_counter() - start
+            for a in copies:
+                fn(*a)
+            return (time.perf_counter() - start) / inner
     warm = call()
     if warm > cap:
-        return dict(t=warm, best=warm, maximum=warm, spread=0, samples=[warm], over=True)
+        return dict(t=warm, best=warm, maximum=warm, spread=0, samples=[warm], over=True, inner=1)
+    # Very short calls are repeated inside one timed sample so the timer resolution does not dominate.
+    inner = 1
+    if warm < TARGET_SAMPLE:
+        inner = min(MAX_INNER, max(1, int(TARGET_SAMPLE / max(warm, 1e-5)) + 1),
+                    max(1, MAX_COPY_ITEMS // max(1, _size_of(args))))
     samples = []
     for _ in range(repeats):
         gc.collect()
-        samples.append(call())
+        samples.append(call(inner))
     med = statistics.median(samples)
     return dict(t=med, best=min(samples), maximum=max(samples),
-                spread=(max(samples) - min(samples)) / max(med, 1e-12), samples=samples, over=False)
+                spread=(max(samples) - min(samples)) / max(med, 1e-12), samples=samples, over=False, inner=inner)
 
 
 def bench(src, fname, args, repeats=5, cap=0.5, finding=None):
@@ -993,6 +1015,63 @@ def trace(src, fname, args, limit=160):
     return dict(events=events, truncated=truncated, error=error)
 
 
+class ProfileBudget(Exception):
+    pass
+
+
+def profile(src, fname, args, budget=3.0, max_events=400_000):
+    """Per-line hit counts and time share for the submitted function under a line tracer.
+
+    Time between two line events of the function's own frame is charged to the earlier line;
+    calls into other functions are included in the calling line. Tracing slows execution, so
+    only the relative shares are meaningful, not the absolute times.
+    """
+    fn = _load(src, fname)
+    code = fn.__code__
+    stats = {}
+    state = dict(line=None, t=None, events=0)
+    clock = time.perf_counter
+    deadline = clock() + budget
+
+    def charge(now):
+        if state['line'] is not None:
+            st = stats.setdefault(state['line'], [0, 0.0])
+            st[1] += now - state['t']
+
+    def hook(frame, event, arg):
+        if frame.f_code is not code:
+            return None
+        if event in ('line', 'return'):
+            now = clock()
+            charge(now)
+            state['events'] += 1
+            if state['events'] > max_events or now > deadline:
+                raise ProfileBudget()
+            if event == 'line':
+                stats.setdefault(frame.f_lineno, [0, 0.0])[0] += 1
+                state['line'], state['t'] = frame.f_lineno, clock()
+            else:
+                state['line'] = None
+        return hook
+
+    partial, error = False, None
+    a = copy.deepcopy(args)
+    try:
+        with contextlib.redirect_stdout(LimitedOutput()):
+            sys.settrace(hook)
+            fn(*a)
+    except ProfileBudget:
+        partial = True
+    except Exception as e:
+        error = type(e).__name__ + ': ' + str(e)
+    finally:
+        sys.settrace(None)
+    total = sum(v[1] for v in stats.values()) or 1e-12
+    lines = [dict(line=ln, hits=v[0], time=v[1], share=v[1] / total) for ln, v in sorted(stats.items())]
+    return dict(lines=lines, total=total, events=state['events'], partial=partial, error=error,
+                offset=code.co_firstlineno)
+
+
 def validate_custom(raw, k):
     a = json.loads(raw) if isinstance(raw, str) else raw
     if not isinstance(a, list) or len(a) != k:
@@ -1023,12 +1102,19 @@ def _dispatch(raw):
         return result(verify(m['src'], m['alt'], m['fname'], test_cases(m['k'], a, m['scenario'], m['queries'])))
     if op == 'trace':
         return result(trace(m['src'], m['fname'], validate_custom(m['custom'], m['k'])))
-    if op in ('bench', 'memory'):
-        args = validate_custom(m['custom'], m['k']) if m['queries'] == 'custom' else make_args(m['n'], m['k'], m['n'] * 7 + 1, m['scenario'], m['queries'])
+    if op in ('bench', 'memory', 'profile'):
+        q = m['queries']
+        if isinstance(m.get('nq'), int):
+            q = max(1, min(int(m['nq']), 100_000))
+        args = validate_custom(m['custom'], m['k']) if q == 'custom' else make_args(m['n'], m['k'], m['n'] * 7 + 1, m['scenario'], q)
         if op == 'memory':
             return result(dict(peak=memory(m['src'], m['fname'], args)))
+        if op == 'profile':
+            return result(profile(m['src'], m['fname'], args))
         try:
-            return result(bench(m['src'], m['fname'], args, finding=m.get('finding')))
+            repeats = max(1, min(int(m.get('repeats', 5)), 9))
+            cap = float(m.get('cap', 0.5))
+            return result(bench(m['src'], m['fname'], args, repeats=repeats, cap=cap, finding=m.get('finding')))
         except Exception as e:
             return result(dict(err=type(e).__name__ + ': ' + str(e)))
     raise ValueError('Bilinmeyen işlem')

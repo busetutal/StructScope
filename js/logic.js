@@ -51,7 +51,8 @@ function explain(f) {
 // Empirical growth: least-squares slope of log(time) over log(n).
 // Only points well above timer resolution are used; returns null when evidence is weak.
 function estimateGrowth(pts, minTime = 5e-4) {
-  const use = (pts || []).filter(p => !p.over && p.t >= minTime && p.n > 0);
+  // A point counts when one timed sample (t × inner repetitions) is well above the timer step.
+  const use = (pts || []).filter(p => !p.over && p.n > 0 && p.t > 0 && p.t * (p.inner || 1) >= minTime);
   if (use.length < 3) return null;
   const nmin = Math.min(...use.map(p => p.n)), nmax = Math.max(...use.map(p => p.n));
   if (nmax / nmin < 4) return null;
@@ -61,7 +62,46 @@ function estimateGrowth(pts, minTime = 5e-4) {
   xs.forEach((x, i) => { sxy += (x-mx)*(ys[i]-my); sxx += (x-mx)**2; syy += (ys[i]-my)**2; });
   const slope = sxy / sxx, r2 = syy ? (sxy*sxy)/(sxx*syy) : 1;
   const label = slope < 0.3 ? 'O(1)' : slope < 0.8 ? 'alt-doğrusal (ör. O(log n) / O(√n))' : slope < 1.3 ? 'O(n) veya O(n log n)' : slope < 1.7 ? 'O(n) ile O(n²) arası' : slope < 2.4 ? 'O(n²)' : 'O(n³) veya daha kötü';
-  return {slope, r2, label, points: use.length, reliable: r2 >= 0.9};
+  return {slope, r2, label, points: use.length, reliable: r2 >= 0.9, intercept: my - slope*mx, nmax};
+}
+
+// Durations for the scale simulation, which can reach minutes or hours.
+function fmtLong(t) {
+  if (t < 120) return null;
+  if (t < 7200) return (t / 60).toFixed(1) + ' dk';
+  if (t < 172800) return (t / 3600).toFixed(1) + ' saat';
+  return (t / 86400).toFixed(1) + ' gün';
+}
+
+// Scale simulation: extends the fitted power law t = e^c · n^b to a larger n.
+// Only for reliable fits; the further from the measured range, the less trustworthy.
+function extrapolate(g, n) {
+  if (!g || !g.reliable) return null;
+  const t = Math.exp(g.intercept + g.slope * Math.log(n));
+  return {t, factor: n / g.nmax, far: n / g.nmax > 100};
+}
+
+// Winner-map cell: ratio = original / alternative median time.
+function classifyCell(o, a) {
+  if (!o || !a) return {kind: 'none', label: 'ölçülmedi'};
+  if (o.err || a.err) return {kind: 'none', label: 'hata'};
+  if (o.over && a.over) return {kind: 'none', label: 'süre sınırı'};
+  if (o.over) return {kind: 'alt', ratio: o.t / a.t, label: '> ' + (o.t / a.t).toFixed(1) + '×', bound: true};
+  if (a.over) return {kind: 'orig', ratio: o.t / a.t, label: '< ' + (o.t / a.t).toFixed(2) + '×', bound: true};
+  const ratio = o.t / a.t;
+  const overlap = o.best <= a.maximum && a.best <= o.maximum;
+  const kind = overlap || (ratio < 1.15 && ratio > 1 / 1.15) ? 'tie' : ratio > 1 ? 'alt' : 'orig';
+  return {kind, ratio, overlap, label: ratio >= 10 ? Math.round(ratio) + '×' : ratio.toFixed(2) + '×'};
+}
+
+// Map of line → heat (0..1) from a profile; also the hottest line.
+function heatLines(profile) {
+  const out = new Map(); let top = null;
+  for (const l of (profile?.lines || [])) {
+    out.set(l.line, l);
+    if (!top || l.share > top.share) top = l;
+  }
+  return {byLine: out, top};
 }
 
 // Line-level diff (LCS). Returns [{type:'same'|'del'|'add', text}].
@@ -104,4 +144,4 @@ function downloadFile(name,text,type='text/plain;charset=utf-8') {
   const a=document.createElement('a'); a.href=url; a.download=name; a.click();
   setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
-if(typeof module!=='undefined') module.exports={summarize,parseInput,explain,estimateGrowth,lineDiff,META};
+if(typeof module!=='undefined') module.exports={summarize,parseInput,explain,estimateGrowth,lineDiff,META,extrapolate,classifyCell,heatLines,fmtLong};
