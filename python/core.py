@@ -12,7 +12,7 @@ import sys
 import time
 from collections import Counter, deque
 
-VERSION = '2.2.0'
+VERSION = '2.3.0'
 _sources = {}
 
 
