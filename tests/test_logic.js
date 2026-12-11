@@ -54,3 +54,28 @@ assert.equal(classifyCell({t:1,over:true},{t:.1,best:.1,maximum:.1}).bound,true)
 assert.equal(classifyCell(null,{t:1}).kind,'none');
 assert.equal(heatLines({lines:[{line:3,share:.2,hits:5},{line:4,share:.7,hits:9}]}).top.line,4);
 console.log('Frontend logic tests passed.');
+
+// Phase 3
+(async()=>{
+  const L=require('../js/logic.js');
+  const c=L.costEstimate(0.1,{calls:1000,watts:10,pricePerHour:0.04,co2PerKWh:0.5});
+  assert.ok(Math.abs(c.cpuHoursMonth-0.1*1000*30/3600)<1e-9);
+  assert.ok(Math.abs(c.kWhMonth-0.1*1000*30*10/3.6e6)<1e-12);
+  assert.ok(Math.abs(c.co2KgMonth-c.kWhMonth*0.5)<1e-12);
+  const big={x:'ğüşıöç'.repeat(200),n:[1,2,3]};
+  const tok=await L.encodeShare(big);
+  assert.ok(tok.startsWith('r1.')&&/^[A-Za-z0-9_.-]+$/.test(tok));
+  assert.deepEqual(await L.decodeShare(tok),big);
+  await assert.rejects(L.decodeShare('xx'));
+  const S={A:{mode:'run',findings:[{id:'f0',kind:'membership',name:'b',lineNos:[4],safe:true}]},queries:'many',
+    res:{f0:{runs:{random:{verify:{status:'same',tested:15},pts:[{n:100,t:1e-4,best:1e-4,maximum:1e-4},{n:3000,t:1e-3,best:1e-3,maximum:1e-3}]}},trace:{big:1}}},
+    originals:{random:{pts:[{n:100,t:1e-4,best:1e-4,maximum:1e-4},{n:3000,t:0.3,best:0.29,maximum:0.31}]}},src:'x',custom:[[1]],scenarios:['random'],sizes:[100,3000]};
+  const p=L.plainSummary(S).join(' ');
+  assert.ok(p.includes('300 kat hızlandırdı'),p);
+  assert.ok(p.includes('15 testte'));
+  assert.ok(L.aiPrompt(S).includes('```python'));
+  assert.equal(L.shareable(S).res.f0.trace,undefined);
+  const st=L.plainSummary({A:{mode:'static',findings:[]}});
+  assert.ok(st.join(' ').includes('hız ölçülmedi'));
+  console.log('Phase 3 logic tests passed.');
+})().catch(e=>{console.error(e);process.exitCode=1;});

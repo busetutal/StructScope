@@ -144,4 +144,109 @@ function downloadFile(name,text,type='text/plain;charset=utf-8') {
   const a=document.createElement('a'); a.href=url; a.download=name; a.click();
   setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
-if(typeof module!=='undefined') module.exports={summarize,parseInput,explain,estimateGrowth,lineDiff,META,extrapolate,classifyCell,heatLines,fmtLong};
+
+// ---------------------------------------------------------------------------
+// Phase 3: plain-language summary, cost model and share-link encoding
+// ---------------------------------------------------------------------------
+
+const trNum = (x, d = 0) => Number(x).toLocaleString('tr-TR', {minimumFractionDigits: d, maximumFractionDigits: d});
+function fmtRatio(r) { return r >= 100 ? trNum(Math.round(r)) : r >= 10 ? trNum(r, 0) : trNum(r, 1); }
+function fmtSec(t) {
+  if (t == null) return '—';
+  if (t < 1e-3) return trNum(t * 1e6, 1) + ' µs';
+  if (t < 1) return trNum(t * 1e3, 2) + ' ms';
+  return trNum(t, 2) + ' sn';
+}
+
+// Plain Turkish summary built only from measured results. No external AI is involved.
+function plainSummary(S) {
+  const out = [];
+  const A = S.A;
+  if (A.mode === 'static') {
+    out.push('Kod çalıştırılamadığı için yalnızca okunarak incelendi; hız ölçülmedi.');
+    if (!A.findings.length) out.push('Aranan yavaş veri yapısı kalıplarından hiçbiri bulunmadı.');
+    for (const f of A.findings) {
+      const M = META[f.kind];
+      out.push(`Satır ${f.lineNos.join(', ')}${f.where && f.where !== '<modül>' ? ' (' + f.where + ')' : ''}: ${f.name} için ${M.altName} kullanmak düşünülebilir. ${f.inLoop ? 'İşlem döngü içinde olduğu için veri büyüdükçe etkisi artar.' : ''}`.trim());
+    }
+    return out;
+  }
+  if (!A.findings.length) return ['Desteklenen bir yavaş kalıp bulunmadı. Bu, kodun en hızlı hâlinde olduğu anlamına gelmez.'];
+  for (const f of A.findings) {
+    const M = META[f.kind], R = S.res?.[f.id];
+    const head = `Satır ${f.lineNos.join(', ')} (${M.title.toLowerCase()}):`;
+    if (!f.safe) { out.push(`${head} otomatik değişiklik yapılmadı. ${f.reason || ''}`.trim()); continue; }
+    const runs = Object.entries(R?.runs || {});
+    const diff = runs.find(([, r]) => r.verify?.status === 'diff');
+    if (diff) { out.push(`${head} ${M.altName} sürümü farklı sonuç verdi, bu yüzden önerilmiyor. Fark "${diff[1].verify.case}" testinde görüldü.`); continue; }
+    const ok = runs.filter(([, r]) => r.verify?.status === 'same' && r.pts?.length);
+    if (!ok.length) { out.push(`${head} ${M.altName} sürümü ölçülemedi.`); continue; }
+    const [sc, r] = ok[0];
+    const sm = summarize(S.originals[sc] || {pts: []}, r);
+    if (!sm) { out.push(`${head} karşılaştırılabilir ölçüm yok.`); continue; }
+    let t = `${head} ${M.altName} kullanmak, ${S.queries === 'custom' ? 'senin girdinde' : trNum(sm.n) + ' elemanlık veride'} `;
+    if (sm.ratio >= 1.15 && !sm.overlap) t += `kodu yaklaşık ${fmtRatio(sm.ratio)} kat hızlandırdı (${fmtSec(sm.tO)} → ${fmtSec(sm.tA)}).`;
+    else if (sm.ratio <= 1 / 1.15 && !sm.overlap) t += `kodu yaklaşık ${fmtRatio(1 / sm.ratio)} kat yavaşlattı; bu boyutta değişiklik önerilmez.`;
+    else t += 'belirgin bir hız farkı yaratmadı.';
+    t += ` ${r.verify.tested} testte sonuçlar birebir aynı çıktı.`;
+    if (sm.smallLoss && sm.cross) t += ` Küçük verilerde orijinal daha hızlı; fark ${trNum(sm.cross)} eleman civarında alternatif lehine dönüyor.`;
+    const g = estimateGrowth(S.originals[sc]?.pts);
+    if (g && g.reliable && g.slope >= 1.7) t += ' Orijinalin süresi veri büyüdükçe kabaca karesel artıyor; büyük verilerde fark daha da açılır.';
+    if (r.mem && r.mem.orig != null && r.mem.alt != null && r.mem.alt > r.mem.orig * 1.5) t += ' Karşılığında biraz daha fazla bellek kullanıyor.';
+    if (f.kind === 'slots' && r.mem && r.mem.alt < r.mem.orig) t += ` Bellek kullanımı yaklaşık %${Math.round((1 - r.mem.alt / r.mem.orig) * 100)} azaldı.`;
+    out.push(t);
+  }
+  return out;
+}
+
+// Prompt the person can paste into any AI assistant. StructScope itself sends nothing.
+function aiPrompt(S) {
+  const lines = ['Aşağıdaki Python kodu StructScope ile analiz edildi. Sonuçları programlamaya yeni başlayan birine 4-5 cümleyle, sade Türkçeyle açıkla ve hangi değişikliği yapması gerektiğini söyle. Sayıları değiştirme.', '', 'Kod:', '```python', S.src, '```', '', 'Ölçüm özeti:', ...plainSummary(S).map(x => '- ' + x)];
+  return lines.join('\n');
+}
+
+// Energy and cloud cost of running one call `calls` times per day, from a measured duration.
+// Assumptions are explicit inputs; the result is an order-of-magnitude estimate.
+const COST_DEFAULTS = {calls: 1000000, watts: 10, pricePerHour: 0.04, co2PerKWh: 0.44};
+function costEstimate(t, o = {}) {
+  const c = {...COST_DEFAULTS, ...o};
+  const cpuSecDay = t * c.calls;
+  const kWhMonth = cpuSecDay * 30 * c.watts / 3.6e6;
+  return {cpuHoursMonth: cpuSecDay * 30 / 3600, kWhMonth, usdMonth: cpuSecDay * 30 / 3600 * c.pricePerHour, co2KgMonth: kWhMonth * c.co2PerKWh};
+}
+
+// Share links: the report travels inside the URL fragment (#r=...), which browsers never send to a server.
+function toB64url(bytes) {
+  let bin = ''; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+function fromB64url(s) {
+  const bin = atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4));
+  const out = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i); return out;
+}
+async function pipeBytes(bytes, stream) {
+  const res = new Response(new Blob([bytes]).stream().pipeThrough(stream));
+  return new Uint8Array(await res.arrayBuffer());
+}
+async function encodeShare(obj) {
+  const raw = new TextEncoder().encode(JSON.stringify(obj));
+  return 'r1.' + toB64url(await pipeBytes(raw, new CompressionStream('deflate-raw')));
+}
+async function decodeShare(token) {
+  if (!token.startsWith('r1.')) throw new Error('Bu paylaşım bağlantısının biçimi tanınmadı.');
+  try {
+    const bytes = await pipeBytes(fromB64url(token.slice(3)), new DecompressionStream('deflate-raw'));
+    return JSON.parse(new TextDecoder().decode(bytes));
+  } catch {
+    throw new Error('Bağlantı eksik veya bozuk. Tamamını kopyaladığından emin ol.');
+  }
+}
+// Keeps what the report view needs; drops line traces (large) and raw samples beyond 5.
+function shareable(S) {
+  const res = {};
+  for (const [id, r] of Object.entries(S.res)) { const {trace, ...rest} = r; res[id] = rest; }
+  return {v: 1, app: 'StructScope', src: S.src, A: S.A, custom: S.custom, queries: S.queries, scenarios: S.scenarios, sizes: S.sizes,
+    res, originals: S.originals, date: S.date, environment: {python: S.environment?.python, version: S.environment?.version}, simN: S.simN, cost: S.cost};
+}
+
+if(typeof module!=='undefined') module.exports={summarize,parseInput,explain,estimateGrowth,lineDiff,META,extrapolate,classifyCell,heatLines,fmtLong,plainSummary,aiPrompt,costEstimate,COST_DEFAULTS,encodeShare,decodeShare,shareable};

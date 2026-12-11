@@ -38,7 +38,10 @@ Her öneri için:
 5. **Büyüme tahmini ve ölçek simülasyonu:** farklı boyutlardaki ölçümlerin log–log eğiminden ampirik Big-O tahmini (ör. "orijinal ≈ O(n²), eğim 1.94") ve bu eğrinin 100 bin, 1 milyon veya 10 milyon kayda uzatılması ("1 milyon kayıtta ne olur?"). Simülasyon açıkça "tahmin" olarak işaretlenir.
 6. **Satır bazlı ısı haritası:** her satırın süre payı ve kaç kez çalıştığı, orijinal ve alternatif yan yana. Darboğaz satırı tek bakışta görünür.
 7. **Kazanan haritası:** ilk parametrenin boyutu (çoğu zaman sorgu sayısı) × veri boyutu ızgarasında, ya da veri dağılımı × boyut ızgarasında, hangi sürümün nerede kazandığı gerçek ölçümlerle gösterilir. Örneğin tek sorguda `set` kurmak orijinalden yavaştır; 10 sorgudan itibaren `set` kazanır.
-8. **Dışa aktarma:** JSON, CSV, bağımsız HTML rapor ve kopyalanabilir özet.
+8. **Sade özet:** sonuçlar ölçümlerden kurallarla, teknik olmayan Türkçe cümlelere çevrilir ("set kullanmak 3.000 elemanlık veride kodu yaklaşık 344 kat hızlandırdı"). İsteyen, hazır metni kopyalayıp istediği yapay zekâ sohbetine yapıştırabilir; StructScope kodu hiçbir yere göndermez.
+9. **Paylaşım bağlantısı:** kod, girdi ve sonuçlar sıkıştırılıp bağlantının `#` kısmına yerleştirilir. Bağlantıyı açan kişi aynı raporu (grafikler, ısı haritası, kazanan haritası dahil) kendi tarayıcısında görür; sunucuya hiçbir şey yüklenmez.
+10. **Enerji ve bulut maliyeti tahmini:** ölçülen süre, günlük çağrı sayısı, çekirdek gücü, vCPU saat ücreti ve emisyon faktörüyle aylık CPU saati, kWh, dolar ve kg CO₂'ye çevrilir. Varsayımlar sayfada değiştirilebilir.
+11. **Dışa aktarma:** JSON, CSV, bağımsız HTML rapor ve kopyalanabilir özet.
 
 ## Ekran görüntüleri
 
@@ -53,6 +56,14 @@ Her öneri için:
 **Kazanan haritası.** Tek sorguda orijinal daha hızlı, 10 sorgudan itibaren `set` kazanıyor ve fark büyüdükçe büyüyor.
 
 ![Kazanan haritası: sorgu sayısı × veri boyutu ızgarası, hücrelerde süre oranı ve kazanan](docs/img/kazanan-haritasi.png)
+
+**Sade özet.** Teknik olmayan biri için tek paragraflık açıklama ve paylaşım bağlantısı.
+
+![Sade özet: üyelik aramasında set kullanmanın etkisini anlatan paragraf ve paylaşım düğmeleri](docs/img/sade-ozet.png)
+
+**Enerji ve bulut maliyeti.** Varsayımlar düzenlenebilir; sonuç büyüklük sırası tahminidir.
+
+![Enerji ve bulut maliyeti tahmini: günlük çağrı, çekirdek gücü, ücret ve emisyon girdileri ile aylık karşılaştırma tablosu](docs/img/maliyet.png)
 
 **Ölçek simülasyonu.** Ölçülen eğri 1 milyon kayda uzatılır; sonuç ölçüm değil tahmindir.
 
@@ -190,6 +201,9 @@ Depo GitHub'a yüklendikten sonra **Settings → Pages → Build and deployment 
 
 ## Yöntem ve sınırlar
 
+- Paylaşım bağlantısı kodu ve girdiyi içerir; bağlantıyı alan herkes görebilir. Satır izleri bağlantıya eklenmez. 8.000 karakteri aşan bağlantılar bazı uygulamalarda kesilebilir; o durumda HTML raporu paylaşılmalıdır. Bağlantıdaki sonuçlar ölçümün yapıldığı cihaza aittir.
+- Maliyet tahmini yalnızca CPU süresini sayar ve Pyodide süresini kullanır; bellek, ağ, boşta bekleme ve sunucu kapasitesi hesaba katılmaz. Varsayılan değerler (10 W/çekirdek, 0,04 $/vCPU saati, 0,44 kg CO₂/kWh) kaba yaklaşımlardır ve sayfada değiştirilebilir.
+- Sade özet bir dil modeli kullanmaz; yalnızca ölçülen sayılardan sabit kurallarla üretilir.
 - Isı haritası `sys.settrace` ile tek bir izlenen çalıştırmadan (n ≤ 1.000) hesaplanır. İzleyici kodu yavaşlattığı için yalnızca satırların göreli payı anlamlıdır. Bir satırdaki çağrıların maliyeti o satıra yazılır. İzleme 3 saniye veya 400.000 olayda kesilir ve bu durum belirtilir.
 - Kazanan haritasında hücre başına 1 ısınma + 3 ölçüm yapılır ve hücre başına süre sınırı 0,25 saniyedir. Aralıklar örtüşüyorsa veya oran 1,15'in altındaysa "fark yok" yazılır.
 - Ölçek simülasyonu yalnızca güvenilir uyumlu (R² ≥ 0,9) eğrilerden yapılır ve ölçülen aralığın dışına çıkan bir tahmindir. Önbellek, bellek yetmezliği ve çöp toplayıcı etkileri modellenmez.

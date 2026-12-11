@@ -26,5 +26,6 @@
   const mode=()=>{const custom=$('queries').value==='custom';$('scenario').disabled=custom;$('maxn').disabled=custom;};
   $('queries').onchange=mode;
   applyLanguage();
+  if(location.hash.startsWith('#r=')) openShared(location.hash.slice(3)).catch(e=>{$('out').innerHTML=errorHTML(new Error('Paylaşılan rapor açılamadı: '+(e.message||e)));});
   if(location.protocol==='file:') {setStatus('Baslat.cmd dosyasını çalıştırıp açılan yerel adresi kullanın. Dosyaya doğrudan çift tıklama analiz motorunu yükleyemez.');$('run').disabled=true;}
 })();

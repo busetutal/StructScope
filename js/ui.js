@@ -90,7 +90,7 @@ function mapAxes(f) {
 }
 function mapHTML(f) {
   const M=S.res[f.id].map;
-  if(!M) return S.queries==='custom'?'':`<div class="experiment"><h3>Kazanan haritası</h3><p class="mut">${S.A.P.params.length>=2?'İlk parametrenin boyutu (çoğu zaman sorgu sayısı) ile diğer listelerin boyutunu birlikte değiştirerek':'Veri dağılımı ile liste boyutunu birlikte değiştirerek'} hangi sürümün nerede kazandığını gerçek ölçümlerle gösterir. Hücre başına 1 ısınma + 3 ölçüm yapılır, birkaç saniye sürer.</p><button class="ghost map-run" data-f="${f.id}">Kazanan haritasını çıkar →</button></div>`;
+  if(!M) return S.queries==='custom'||S.shared?'':`<div class="experiment"><h3>Kazanan haritası</h3><p class="mut">${S.A.P.params.length>=2?'İlk parametrenin boyutu (çoğu zaman sorgu sayısı) ile diğer listelerin boyutunu birlikte değiştirerek':'Veri dağılımı ile liste boyutunu birlikte değiştirerek'} hangi sürümün nerede kazandığını gerçek ölçümlerle gösterir. Hücre başına 1 ısınma + 3 ölçüm yapılır, birkaç saniye sürer.</p><button class="ghost map-run" data-f="${f.id}">Kazanan haritasını çıkar →</button></div>`;
   const ax=M.axes;
   let h=`<div class="experiment"><h3>Kazanan haritası</h3><div class="table-wrap"><table class="winmap"><thead><tr><th>${ax.rowTitle} ↓ · ${ax.colTitle} →</th>${ax.cols.map(n=>`<th>${fmtN(n)}</th>`).join('')}</tr></thead><tbody>`;
   for(const r of ax.rows) {
@@ -107,6 +107,29 @@ function mapHTML(f) {
   }
   h+=`</tbody></table></div><div class="legend"><span><i style="background:var(--alt)"></i>Alternatif hızlı</span><span><i style="background:var(--orig)"></i>Orijinal hızlı</span><span><i style="background:var(--line)"></i>Fark yok / aralıklar örtüşüyor</span></div><p class="mut">Değer: orijinal süre / alternatif süre (medyan). Renk koyulaştıkça fark büyür. Ölçülmeyen hücrelere sonuç yazılmaz.${M.done?'':' Ölçüm sürüyor…'}</p></div>`;
   return h;
+}
+function costHTML(f) {
+  const entry=Object.entries(S.res[f.id].runs).find(([,r])=>r.verify?.status==='same'&&r.pts.length);
+  if(!entry) return '';
+  const [sc,r]=entry, O=S.originals[sc]; if(!O) return '';
+  const common=r.pts.filter(p=>O.pts.some(o=>o.n===p.n)).map(p=>p.n);
+  if(!common.length) return '';
+  const c={...COST_DEFAULTS,...(S.cost||{})};
+  const n=common.includes(c.n)?c.n:common.at(-1);
+  const to=O.pts.find(p=>p.n===n).t, ta=r.pts.find(p=>p.n===n).t;
+  const eo=costEstimate(to,c), ea=costEstimate(ta,c);
+  const num=(v,d=1)=>v===0?'0':v<0.01?v.toExponential(1).replace('.',','):v.toLocaleString('tr-TR',{maximumFractionDigits:v<1?3:d});
+  const money=v=>(v<0.01?num(v):v.toLocaleString('tr-TR',{minimumFractionDigits:2,maximumFractionDigits:2}))+' $';
+  const inp=(k,label,val,unit)=>`<label>${label}<span><input class="cost-in" data-k="${k}" value="${val}" inputmode="decimal"> ${unit}</span></label>`;
+  const row=(name,a,b,fmt)=>`<tr><td>${name}</td><td>${fmt(a)}</td><td>${fmt(b)}</td><td>${a>b?'−'+fmt(a-b):'+'+fmt(b-a)}</td></tr>`;
+  return `<div class="experiment cost"><h3>Enerji ve bulut maliyeti tahmini <span class="badge warn">varsayımlara dayalı</span></h3>
+  <p class="mut">Ölçülen medyan süre (n = ${fmtN(n)}) sabit bir çağrı sayısıyla çarpılır. Aşağıdaki varsayımları kendi ortamına göre değiştirebilirsin.</p>
+  <div class="cost-inputs">${inp('calls','Günlük çağrı',fmtN(c.calls),'')}${inp('watts','Çekirdek gücü',String(c.watts).replace('.',','),'W')}${inp('pricePerHour','vCPU saat ücreti',String(c.pricePerHour).replace('.',','),'$')}${inp('co2PerKWh','Emisyon faktörü',String(c.co2PerKWh).replace('.',','),'kg CO₂/kWh')}
+  <label>Veri boyutu<span><select class="cost-in" data-k="n">${common.map(x=>`<option value="${x}" ${x===n?'selected':''}>${fmtN(x)}</option>`).join('')}</select></span></label></div>
+  <div class="table-wrap"><table><thead><tr><th>Aylık (30 gün)</th><th>Orijinal</th><th>${esc(META[f.kind].altName)}</th><th>Fark</th></tr></thead><tbody>
+  ${row('CPU süresi (saat)',eo.cpuHoursMonth,ea.cpuHoursMonth,v=>num(v))}${row('Enerji (kWh)',eo.kWhMonth,ea.kWhMonth,v=>num(v,2))}${row('Bulut maliyeti',eo.usdMonth,ea.usdMonth,money)}${row('Karbon (kg CO₂)',eo.co2KgMonth,ea.co2KgMonth,v=>num(v,2))}
+  </tbody></table></div>
+  <p class="mut">Varsayılanlar: sunucu çekirdeği başına ~10 W, vCPU saati ~0,04 $ (büyük bulut sağlayıcılarında genel amaçlı sunucular için kaba ortalama), 0,44 kg CO₂/kWh (Türkiye elektrik şebekesi için yaklaşık değer). Süreler tarayıcıdaki Pyodide'den gelir; yerel CPython genellikle daha hızlıdır. Bellek, ağ, boşta bekleme ve sunucu kapasitesi hesaba katılmaz. Bu bir büyüklük sırası tahminidir.</p></div>`;
 }
 async function runMap(f) {
   if(busy) return;
@@ -172,11 +195,17 @@ function renderResult(f) {
     h+='</div>';
   }
   if(R.profile) h+=heatmapHTML(f);
-  if(Object.values(R.runs).some(r=>r.verify?.status==='same'&&r.pts.length)) h+=mapHTML(f);
+  if(Object.values(R.runs).some(r=>r.verify?.status==='same'&&r.pts.length)) h+=mapHTML(f)+costHTML(f);
   if(R.trace) h+=`<button class="ghost trace-open" data-f="${f.id}">Özel girdimi adım adım izle →</button>`;
   root.innerHTML=h;
   root.querySelectorAll('.simsel').forEach(sel=>sel.onchange=()=>{S.simN=+sel.value;S.A.findings.forEach(renderResult);});
   root.querySelectorAll('.map-run').forEach(b=>b.onclick=()=>runMap(f));
+  root.querySelectorAll('.cost-in').forEach(inp=>inp.onchange=()=>{
+    const raw=String(inp.value).trim();
+    // Counts use Turkish thousands separators (1.000.000); rates use a decimal comma or dot (0,04 / 0.04).
+    const v=['calls','n'].includes(inp.dataset.k)?parseInt(raw.replace(/\D/g,''),10):parseFloat(raw.replace(',','.'));
+    if(Number.isFinite(v)&&v>=0){S.cost={...(S.cost||{}),[inp.dataset.k]:v};S.A.findings.forEach(renderResult);}
+  });
   root.querySelectorAll('.logbox').forEach(c=>c.onchange=()=>{S.log=c.checked;S.A.findings.forEach(renderResult);});
   root.querySelectorAll('.trace-open').forEach(b=>b.onclick=()=>playAnim(f));
 }
@@ -184,6 +213,7 @@ function renderResult(f) {
 async function run() {
   if(busy) return;
   stopAnimation(); setBusy(true); $('out').innerHTML=''; $('bar').style.width='0%';
+  if(location.hash.startsWith('#r=')) history.replaceState(null,'',location.pathname+location.search);
   S=null;
   try {
     await Engine.ensure(setStatus);
@@ -286,9 +316,19 @@ function selectLine(ta,line) {
   try{ta.focus();ta.setSelectionRange(start,start+(lines[line-1]||'').length);}catch{}
 }
 function reportData() {
-  return {app:'StructScope',version:'2.2.0',completed:S.complete,createdAt:S.date,
+  return {app:'StructScope',version:'2.3.0',completed:S.complete,createdAt:S.date,
     environment:S.environment,method:{estimator:'median',repeats:5,warmups:1,inputCopyExcluded:true,preparationIncluded:true,timeoutSeconds:25,seedRule:'n * 7 + 1',verification:'return + arguments after call + stdout + exceptions',limits:'Evidence on tested inputs, not a proof; WebAssembly runtime.'},
     code:S.src,input:S.custom,queries:S.queries,scenarios:S.scenarios,sizes:S.sizes,analysis:S.A,originals:S.originals,results:S.res};
+}
+async function openShared(token) {
+  const d=await decodeShare(token);
+  if(d.app!=='StructScope'||!d.A) throw new Error('Paylaşım bağlantısı bozuk.');
+  S={...d,shared:true,complete:true,log:false,environment:d.environment||{}};
+  $('code').value=d.src; if(d.custom) $('input').value=JSON.stringify(d.custom);
+  renderCards();
+  $('out').insertAdjacentHTML('afterbegin',`<section class="card shared-banner"><h2>Paylaşılan rapor</h2><p>${esc(new Date(d.date).toLocaleString('tr-TR'))} tarihinde başka bir cihazda ölçüldü${d.environment?.python?' (Python '+esc(d.environment.python)+')':''}. Sonuçlar o cihaza aittir. Kod yukarıya yüklendi; kendi cihazında yeniden ölçmek için "Analiz et ve ölç"e bas.</p></section>`);
+  S.A.findings.forEach(renderResult); renderReport();
+  setStatus('Paylaşılan rapor gösteriliyor.');
 }
 function reportText() {
   const lines=['StructScope v2 — Deney raporu',S.date,`Durum: ${S.complete?'Tamamlandı':'Kısmi / durduruldu'}`,`Python: ${S.environment.python}`,`İş yükü: ${S.queries}`,`Girdi: ${JSON.stringify(S.custom)}`,''];
@@ -316,8 +356,22 @@ function reportText() {
 function renderReport() {
   $('report')?.remove();
   const div=document.createElement('section');div.id='report';div.className='card';
-  div.innerHTML=`<h2>Deneyi dışa aktar</h2><p class="mut">Kod, girdi, test sonuçları, ham süreler ve çalışma ortamı JSON/HTML raporuna dahildir. Dosyayı paylaşırken kodun ve girdinin de paylaşılacağını unutma.</p><textarea class="rep" readonly aria-label="Rapor özeti"></textarea><div class="row2"><button class="ghost" id="copy">Özeti kopyala</button><button class="ghost" id="json">JSON indir</button><button class="ghost" id="html">HTML raporu indir</button><button class="ghost" id="csv">CSV indir</button><span class="mut" id="copied"></span></div>`;
+  div.innerHTML=`<h2>Sade özet ve paylaşım</h2><div class="plain">${plainSummary(S).map(x=>'<p>'+esc(x)+'</p>').join('')}</div><p class="mut">Bu özet yalnızca ölçüm sonuçlarından kurallarla oluşturulur; kodun hiçbir yere gönderilmez.</p>
+  <div class="row2"><button class="primary" id="share" ${S.complete?'':'disabled'}>Paylaşım bağlantısı oluştur</button><button class="ghost" id="aiprompt">Yapay zekâ için metni kopyala</button><span class="mut" id="shared"></span></div><div id="sharebox" hidden><input id="shareurl" readonly aria-label="Paylaşım bağlantısı"><p class="mut" id="sharenote"></p></div>
+  <details><summary>Dışa aktar: metin, JSON, HTML, CSV</summary><p class="mut">Kod, girdi, test sonuçları, ham süreler ve çalışma ortamı JSON/HTML raporuna dahildir. Dosyayı paylaşırken kodun ve girdinin de paylaşılacağını unutma.</p><textarea class="rep" readonly aria-label="Rapor özeti"></textarea><div class="row2"><button class="ghost" id="copy">Özeti kopyala</button><button class="ghost" id="json">JSON indir</button><button class="ghost" id="html">HTML raporu indir</button><button class="ghost" id="csv">CSV indir</button><span class="mut" id="copied"></span></div></details>`;
   $('out').appendChild(div);div.querySelector('textarea').value=reportText();
+  $('share').onclick=async()=>{
+    try{
+      const token=await encodeShare(shareable(S));
+      const url=location.href.split('#')[0]+'#r='+token;
+      $('sharebox').hidden=false;$('shareurl').value=url;$('shareurl').select();
+      let note=`Bağlantı ${fmtN(url.length)} karakter. Kod, girdin ve sonuçlar bağlantının içinde; sunucuya hiçbir şey yüklenmez, bağlantıyı alan herkes kodunu görebilir. Satır izleri bağlantıya eklenmez.`;
+      if(url.length>8000) note+=' Bağlantı uzun; bazı mesajlaşma uygulamaları kısaltabilir. Gerekirse HTML raporunu indirip dosya olarak paylaş.';
+      $('sharenote').textContent=note;
+      try{await navigator.clipboard.writeText(url);$('shared').textContent='Bağlantı kopyalandı.';}catch{$('shared').textContent='Bağlantıyı seçtim; Ctrl+C ile kopyala.';}
+    }catch(e){$('shared').textContent='Bağlantı oluşturulamadı: '+(e.message||e);}
+  };
+  $('aiprompt').onclick=async()=>{try{await navigator.clipboard.writeText(aiPrompt(S));$('shared').textContent='Metin kopyalandı; istediğin yapay zekâ sohbetine yapıştırabilirsin.';}catch{$('shared').textContent='Kopyalanamadı.';}};
   $('copy').onclick=async()=>{try{await navigator.clipboard.writeText(reportText());$('copied').textContent='Kopyalandı.';}catch{div.querySelector('textarea').select();$('copied').textContent='Metni seçtim; Ctrl+C ile kopyala.';}};
   $('json').onclick=()=>downloadFile('structscope-deney.json',JSON.stringify(reportData(),null,2),'application/json');
   $('csv').onclick=()=>{
