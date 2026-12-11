@@ -17,6 +17,20 @@ const RUNTIMES = {
           finally { dispatch.destroy(); }
         }
       } catch(e) { self.postMessage({id:m.id,error:String(e.message || e)}); } };`
+  },
+  // JavaScript: parsed with Acorn inside the worker; the user's code is never executed.
+  acornjs: {
+    core: 'javascript/core.js',
+    initTimeout: 30000,
+    worker: () => `let core; self.onmessage = ({data:m}) => { try {
+        if(m.op === 'init') {
+          importScripts('https://cdn.jsdelivr.net/npm/acorn@8.14.0/dist/acorn.js');
+          core = (0, eval)(m.core + '\\n;StructScopeJS');
+          self.postMessage({id:m.id,value:true});
+        } else {
+          self.postMessage({id:m.id,value:JSON.parse(core.dispatch(JSON.stringify(m)))});
+        }
+      } catch(e) { self.postMessage({id:m.id,error:String(e.message || e)}); } };`
   }
 };
 

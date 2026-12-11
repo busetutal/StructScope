@@ -23,6 +23,14 @@
     $('codeLabel').textContent=`${lang.label} kodu`;
     $('code').setAttribute('aria-label',`${lang.label} kodu`);
     $('inputHint').innerHTML=lang.inputHint;
+    if(!applyLanguage.defaults) applyLanguage.defaults={hint:$('modeHint').textContent,run:$('run').textContent,note:$('runnote').textContent};
+    const d=applyLanguage.defaults;
+    $('runopts').hidden=!!lang.staticOnly;
+    $('modeHint').textContent=lang.modeHint||d.hint;
+    $('run').textContent=lang.staticOnly?'Analiz et →':d.run;
+    $('runnote').textContent=lang.staticOnly?'Kod çalıştırılmaz · Acorn ile ayrıştırılır':d.note;
+    $('code').placeholder=lang.staticOnly?'JavaScript kodunu buraya yapıştır…':'';
+    $('out').innerHTML='';
     $('langtag').textContent=readyLanguages().length>1?'Çok dilli':`Şu an: ${lang.label}`;
     set='examples';
     renderGallery();
@@ -33,6 +41,8 @@
     $('lang').innerHTML=readyLanguages().map(l=>`<option value="${l.id}">${esc(l.label)}</option>`).join('');
     $('lang').onchange=()=>{lang=LANGUAGES[$('lang').value];applyLanguage();};
   }
+  // Used by shared links to switch to the report's language before showing it.
+  window.setLanguage=id=>{if(!LANGUAGES[id]||lang.id===id||$('langrow').hidden)return;lang=LANGUAGES[id];$('lang').value=id;applyLanguage();};
   $('run').onclick=run;$('cancel').onclick=()=>{stopAnimation();Engine.cancel();};
   const mode=()=>{const custom=$('queries').value==='custom';$('scenario').disabled=custom;$('maxn').disabled=custom;};
   $('queries').onchange=mode;

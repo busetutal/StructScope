@@ -28,7 +28,7 @@ assert.deepEqual(lineDiff('a','a\nb').map(d=>d.type),['same','add']);
 for(const kind of Object.keys(META)) {
   const t=explain({kind,name:'veri',lineNos:[3,7],inLoop:true,attrs:['x']});
   assert.ok(t.includes('satır 3, 7'),kind);
-  assert.ok(t.includes('döngünün içinde')||t.includes('döngü')&&META[kind].algo||kind==='numpy'||kind==='strjoin',kind);
+  assert.ok(t.includes('döngünün içinde')||t.includes('döngü')&&(META[kind].algo||kind.startsWith('js_'))||kind==='numpy'||kind==='strjoin',kind);
 }
 // Algorithm patterns explain the specific variant
 assert.ok(explain({kind:'nestedpair',variant:'sum',name:'a',lineNos:[2,3]}).includes('hedef - x'));

@@ -34,7 +34,29 @@ const META = {
     caveats:['Bu bir algoritma önerisidir; kod otomatik değiştirilmez.','Veri döngü içinde değişiyorsa önceden sıralanmış kopya eskir.']},
   aggloop: {title:'Döngüde tekrar hesaplanan min/max/sum',altName:'döngüden önce bir kez hesapla',cx:['O(n) / tur → O(n²)','O(n) bir kez'],algo:true,
     why:'min, max ve sum bütün diziyi tarar. Dizi döngü içinde değişmiyorsa sonuç her turda aynıdır; değeri döngüden önce bir kez hesaplayıp değişkende tutmak gereksiz taramaları kaldırır.',
-    caveats:['Bu bir algoritma önerisidir; kod otomatik değiştirilmez.','Dizi başka bir fonksiyon çağrısıyla dolaylı olarak değişiyorsa öneri geçersizdir.']}
+    caveats:['Bu bir algoritma önerisidir; kod otomatik değiştirilmez.','Dizi başka bir fonksiyon çağrısıyla dolaylı olarak değişiyorsa öneri geçersizdir.']},
+  // JavaScript (static suggestions)
+  js_includes: {title:'Döngüde dizi araması',altName:'Set',cx:['O(n) / arama','Ortalama O(1) / arama'],
+    why:'Array.includes ve indexOf diziyi baştan sona tarar. Aynı dizide döngü içinde tekrar tekrar aranıyorsa, dizi bir kez Set\'e çevrilir ve her arama Set.has ile ortalama sabit zamanda yapılır.',
+    caveats:['Değişken bir dizi değil de metinse (string.includes alt metin arar) öneri geçerli değildir.','Set nesneleri referansla karşılaştırır; içerikleri aynı iki farklı nesne eşit sayılmaz.','Dizi döngü içinde değişiyorsa Set de güncellenmelidir.']},
+  js_indexof: {title:'Döngüde konum arama',altName:'Map (değer → konum)',cx:['O(n) / arama','Ortalama O(1) / arama'],
+    why:'indexOf her çağrıda diziyi baştan tarar. Değer → ilk konum eşlemesi bir kez Map\'e yazılırsa her arama ortalama sabit zamandır.',
+    caveats:['Bulunamayan değerlerde -1 döndürmek için `?? -1` kullanılmalı.','Dizi döngüde değişiyorsa Map güncellenmelidir.','NaN için indexOf -1 döndürür, Map ise NaN\'ı bulur; bu fark nadiren önemlidir.']},
+  js_shift: {title:'Dizinin başından çıkarma',altName:'okuma konumu / kuyruk',cx:['O(n) / çıkarma','O(1) / çıkarma'],
+    why:'Array.shift() kalan bütün elemanları bir öne kaydırır. Büyük kuyruklarda (ör. BFS) bir okuma konumu (indeks) tutmak veya halka tamponlu bir kuyruk kullanmak çıkarmayı sabit zamana indirir.',
+    caveats:['JavaScript motorları küçük dizilerde shift\'i hızlandırabilir; fark büyük dizilerde belirginleşir.','Okuma konumu yönteminde okunan elemanlar bellekte kalır; çok uzun kuyruklarda ara ara dilimlemek gerekebilir.']},
+  js_unshift: {title:'Dizinin başına ekleme',altName:'push + reverse',cx:['O(n) / ekleme','O(1) / ekleme'],
+    why:'Array.unshift() her eklemede bütün elemanları bir arkaya kaydırır. Elemanları sona ekleyip işlem bitince bir kez ters çevirmek aynı sırayı doğrusal zamanda verir.',
+    caveats:['Döngü sırasında dizinin sırası okunuyorsa ters çevirme sona bırakılamaz.']},
+  js_lookup: {title:'Döngüde anahtarla arama',altName:'Map (anahtar → kayıt)',cx:['O(n × m)','O(n + m)'],
+    why:'find/filter/some her çağrıda diziyi baştan tarar. İki listeyi anahtarla eşleştirirken (ör. siparişlere kullanıcı adı eklemek) kayıtlar bir kez anahtara göre Map\'e yazılırsa her eşleştirme ortalama sabit zamandır. Bu, gerçek projelerdeki en yaygın yavaşlık kaynaklarından biridir.',
+    caveats:['Aynı anahtara sahip birden çok kayıt varsa find ilk kaydı döndürür; Map kurarken ilk kaydı korumak gerekir.','Anahtarlar nesneyse referansla karşılaştırılır.']},
+  js_count: {title:'Döngüde filtreleyip sayma',altName:'Map ile sayım',cx:['O(n × k)','O(n + k)'],
+    why:'filter(...).length her çağrıda bütün diziyi gezer ve geçici bir dizi oluşturur. Bütün sayımlar tek geçişte bir Map\'e yazılabilir.',
+    caveats:['Veri değişirse sayımlar yeniden hesaplanmalıdır.']},
+  js_spread: {title:'Döngüde kopyalayarak büyütme',altName:'push / yerinde güncelleme',cx:['O(n²) kopyalama','O(n)'],
+    why:'`[...dizi, x]`, `{...nesne, k: v}` ve concat her seferinde bütün içeriği yeni bir diziye/nesneye kopyalar. Döngüde ya da reduce içinde kullanıldığında toplam kopyalama karesel büyür. Aynı sonuç push veya doğrudan atama ile doğrusal sürede elde edilir.',
+    caveats:['Değişmezlik (immutability) bilinçli olarak isteniyorsa, ör. React state güncellemesi, kopyalama gerekli olabilir; o durumda döngünün dışında tek bir kopya yeterlidir.']}
 };
 
 // Finding-specific "why" text: names the variable, the lines and why it matters here.
@@ -55,7 +77,15 @@ function explain(f) {
     case 'strjoin': return `${where}${lines}: ${n} metni döngüde += ile büyütülüyor. Parçaları listede toplayıp sonda birleştirmek daha az kopyalama yapar.`;
     case 'nestedpair': return `${where}${lines}: ${n} üzerinde iç içe iki döngü var; her eleman diğer elemanlarla tek tek karşılaştırılıyor (yaklaşık n² deneme).${f.variant==='sum' ? ' İki elemanın toplamı bir hedefle karşılaştırılıyor: görülen değerleri sözlükte tutup her eleman için `hedef - x` değerine bakmak tek geçişte aynı çiftleri bulur.' : f.variant==='equal' ? ' Elemanlar eşitlik için karşılaştırılıyor: görülen değerleri bir kümede tutmak tekrarları tek geçişte bulur.' : ' Ne arandığına göre sözlük/küme ile tek geçiş ya da sıralayıp iki işaretçi yöntemi çoğu zaman yeterlidir.'}`;
     case 'sortinloop': return `${where}${lines}: ${n} döngünün her turunda yeniden sıralanıyor. Veri turlar arasında değişmiyorsa sıralamayı döngüden önce bir kez yapmak yeterlidir.`;
-    case 'aggloop': return `${where}${lines}: ${f.func || 'min/max/sum'}(${f.name}) döngünün her turunda yeniden hesaplanıyor ve her seferinde ${n} baştan sona taranıyor. ${n} döngüde değişmediği için sonuç hep aynı; döngüden önce bir kez hesapla.`;
+    case 'aggloop': if (f.lang === 'javascript') return `${where}${lines}: ${f.func === 'reduce' ? n + '.reduce(...)' : '`Math.' + f.func + '(...' + f.name + ')`'} döngünün her turunda yeniden hesaplanıyor ve her seferinde ${n} baştan sona taranıyor. ${n} döngüde değişmediği için sonuç hep aynı; döngüden önce bir kez hesapla.`;
+      return `${where}${lines}: ${f.func || 'min/max/sum'}(${f.name}) döngünün her turunda yeniden hesaplanıyor ve her seferinde ${n} baştan sona taranıyor. ${n} döngüde değişmediği için sonuç hep aynı; döngüden önce bir kez hesapla.`;
+    case 'js_includes': return `${where}${lines}: ${n} içinde döngünün her turunda includes/indexOf ile arama yapılıyor. ${n} bir dizi ise her arama elemanları baştan sona tarar. Döngüden önce bir kez Set'e çevirmek her aramayı ortalama sabit zamana indirir.`;
+    case 'js_indexof': return `${where}${lines}: ${n}.indexOf(...) döngünün her turunda diziyi baştan tarıyor. Değer → konum eşlemesi bir kez Map'e yazılırsa her arama ortalama sabit zamandır.`;
+    case 'js_shift': return `${where}${lines}: ${n}.shift() dizinin başından eleman çıkarıyor ve kalan bütün elemanları kaydırıyor.${loop} Bir okuma konumu tutmak kaydırmayı ortadan kaldırır.`;
+    case 'js_unshift': return `${where}${lines}: ${n}.unshift(...) her eklemede bütün elemanları bir arkaya kaydırıyor.${loop} Sona ekleyip sonda bir kez ters çevirmek doğrusal sürer.`;
+    case 'js_lookup': return `${where}${lines}: döngünün her turunda ${n}.${f.method || 'find'}(...) ile aynı dizide anahtar aranıyor; her arama diziyi baştan tarar. Kayıtları bir kez anahtara göre Map'e yazmak her eşleştirmeyi ortalama sabit zamana indirir.`;
+    case 'js_count': return `${where}${lines}: döngünün her turunda ${n}.filter(...).length ile sayım yapılıyor; her sayım bütün diziyi gezip geçici bir dizi oluşturur. Bütün sayımlar tek geçişte bir Map'e yazılabilir.`;
+    case 'js_spread': return `${where}${lines}: ${n} ${f.variant === 'object' ? 'nesnesi' : 'dizisi'} döngünün her turunda baştan kopyalanarak büyütülüyor. Eleman sayısı arttıkça her kopya daha uzun sürer ve toplam iş karesel büyür. ${f.variant === 'object' ? 'Doğrudan atama' : 'push'} ile aynı sonuç doğrusal sürede elde edilir.`;
     default: return META[f.kind]?.why || '';
   }
 }
@@ -258,7 +288,7 @@ function shareable(S) {
   const res = {};
   for (const [id, r] of Object.entries(S.res)) { const {trace, ...rest} = r; res[id] = rest; }
   return {v: 1, app: 'StructScope', src: S.src, A: S.A, custom: S.custom, queries: S.queries, scenarios: S.scenarios, sizes: S.sizes,
-    res, originals: S.originals, date: S.date, environment: {python: S.environment?.python, version: S.environment?.version}, simN: S.simN, cost: S.cost};
+    res, originals: S.originals, date: S.date, environment: {python: S.environment?.python, version: S.environment?.version, language: S.environment?.language, runtime: S.environment?.runtime}, simN: S.simN, cost: S.cost};
 }
 
 if(typeof module!=='undefined') module.exports={summarize,parseInput,explain,estimateGrowth,lineDiff,META,extrapolate,classifyCell,heatLines,fmtLong,plainSummary,aiPrompt,costEstimate,COST_DEFAULTS,encodeShare,decodeShare,shareable};
