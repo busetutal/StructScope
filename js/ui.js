@@ -33,7 +33,9 @@ function cardBody(f) {
 function renderCards() {
   const A=S.A;
   let head='';
-  if(A.mode==='static') {
+  if(A.mode==='static' && A.lang==='javascript') {
+    head=`<section class="card static-banner"><h2>JavaScript · statik analiz</h2><p>${richText(A.modeReason)}.</p><p class="mut">Kod çalıştırılmadı; ${A.P.functions} fonksiyon ve ${A.P.classes} sınıf okunarak yavaş kalıplar arandı.</p>${A.findings.length?'':'<div class="msg">Belirgin bir sorun bulunamadı. Aranan kalıplar: döngüde includes/indexOf, find/filter ile anahtar arama, filter(...).length ile sayım, shift/unshift, döngüde spread/concat ile kopyalama, iç içe döngüde çift arama, döngüde sıralama ve Math.max/min(...dizi). Bu, kodun en iyi hâlinde olduğu anlamına gelmez.</div>'}</section>`;
+  } else if(A.mode==='static') {
     head=`<section class="card static-banner"><h2>Statik analiz modu</h2><p>${richText(A.modeReason)}</p><p class="mut">Kod çalıştırılmadı; ${A.P.functions} fonksiyon/metot ve ${A.P.classes} sınıf okunarak yavaş veri yapısı kalıpları arandı. Hız ölçümü, davranış testi ve satır izi için tek bir fonksiyonu (1–3 parametreli, input() kullanmayan) ayrıca yapıştırabilirsin.</p>${A.findings.length?'':'<div class="msg">Belirgin bir veri yapısı sorunu bulunamadı. Aranan kalıplar: döngüde liste üyeliği, pop(0), count/index, ekle-sırala, min+remove, döngüde metin birleştirme, sayısal döngüler, iç içe döngüde çift arama, döngüde sıralama ve döngüde tekrar hesaplanan min/max/sum. Bu, kodun en iyi hâlinde olduğu anlamına gelmez.</div>'}</section>`;
   }
   $('out').innerHTML=head+A.findings.map(f=>{
@@ -213,6 +215,7 @@ function renderResult(f) {
 async function run() {
   if(busy) return;
   stopAnimation(); setBusy(true); $('out').innerHTML=''; $('bar').style.width='0%';
+  if(window.currentRuntime) Engine.use(window.currentRuntime);
   if(location.hash.startsWith('#r=')) history.replaceState(null,'',location.pathname+location.search);
   S=null;
   try {
@@ -316,13 +319,14 @@ function selectLine(ta,line) {
   try{ta.focus();ta.setSelectionRange(start,start+(lines[line-1]||'').length);}catch{}
 }
 function reportData() {
-  return {app:'StructScope',version:'2.4.0',completed:S.complete,createdAt:S.date,
+  return {app:'StructScope',version:'2.5.0',completed:S.complete,createdAt:S.date,
     environment:S.environment,method:{estimator:'median',repeats:5,warmups:1,inputCopyExcluded:true,preparationIncluded:true,timeoutSeconds:25,seedRule:'n * 7 + 1',verification:'return + arguments after call + stdout + exceptions',limits:'Evidence on tested inputs, not a proof; WebAssembly runtime.'},
     code:S.src,input:S.custom,queries:S.queries,scenarios:S.scenarios,sizes:S.sizes,analysis:S.A,originals:S.originals,results:S.res};
 }
 async function openShared(token) {
   const d=await decodeShare(token);
   if(d.app!=='StructScope'||!d.A) throw new Error('Paylaşım bağlantısı bozuk.');
+  if(d.A.lang&&window.setLanguage) window.setLanguage(d.A.lang);
   S={...d,shared:true,complete:true,log:false,environment:d.environment||{}};
   $('code').value=d.src; if(d.custom) $('input').value=JSON.stringify(d.custom);
   renderCards();
@@ -331,7 +335,7 @@ async function openShared(token) {
   setStatus('Paylaşılan rapor gösteriliyor.');
 }
 function reportText() {
-  const lines=['StructScope v2 — Deney raporu',S.date,`Durum: ${S.complete?'Tamamlandı':'Kısmi / durduruldu'}`,`Python: ${S.environment.python}`,`İş yükü: ${S.queries}`,`Girdi: ${JSON.stringify(S.custom)}`,''];
+  const lines=['StructScope v2 — Deney raporu',S.date,`Durum: ${S.complete?'Tamamlandı':'Kısmi / durduruldu'}`,(S.A.lang==='javascript'?`JavaScript (statik, ${S.environment.runtime||'Acorn'})`:`Python: ${S.environment.python}`),`İş yükü: ${S.queries}`,`Girdi: ${JSON.stringify(S.custom)}`,''];
   if(S.A.mode==='static') lines.push('Statik analiz modu: '+S.A.modeReason,'');
   for(const f of S.A.findings) {
     lines.push(`${META[f.kind].title} → ${META[f.kind].altName} (satır ${f.lineNos.join(', ')})`);

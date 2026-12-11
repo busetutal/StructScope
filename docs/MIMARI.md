@@ -33,7 +33,7 @@ Bir bulgu (`finding`) en az şu alanları taşır: `id`, `kind`, `name`, `lineNo
 
 ## Yeni dil ekleme adımları
 
-1. **Çekirdek:** dilin kendi ayrıştırıcısıyla (ör. JavaScript için Acorn, Java için Tree-sitter) protokoldeki işlemleri uygulayan bir dosya yaz. İlk sürümde yalnızca `analyze` ve statik mod yeterlidir; `verify`/`bench` sonradan eklenebilir.
+1. **Çekirdek:** dilin kendi ayrıştırıcısıyla (ör. JavaScript için Acorn — hazır örnek: `javascript/core.js`; Java için Tree-sitter) protokoldeki işlemleri uygulayan bir dosya yaz. İlk sürümde yalnızca `analyze` ve statik mod yeterlidir; `verify`/`bench` sonradan eklenebilir.
 2. **Çalışma ortamı:** `js/engine.js` içindeki `RUNTIMES` nesnesine yeni bir kayıt ekle (`core` dosya yolu, `worker()` kaynağı, `initTimeout`).
 3. **Dil kaydı:** `js/languages.js` içindeki `LANGUAGES` nesnesine dili ekle ve `status: 'ready'` yap. İkinci hazır dil eklendiğinde dil seçici arayüzde kendiliğinden görünür.
 4. **Açıklamalar:** dile özgü yeni bulgu türleri varsa `js/logic.js` içindeki `META` ve `explain()` fonksiyonuna ekle (ör. JavaScript'te `Array.includes` → `Set.has`).

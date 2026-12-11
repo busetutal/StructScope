@@ -1,0 +1,25 @@
+name: Donanım sonucu
+description: StructScope standart testinin sonucunu topluluk karşılaştırmasına ekle.
+title: "[Donanım] "
+labels: ["donanim"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Bu kayıt StructScope sayfasındaki **Topluluk donanım karşılaştırması** bölümünden otomatik doldurulur.
+        Sonuç herkese açık olarak yayınlanır ve sayfadaki sıralamada görünür. Kişisel bilgi eklemeyin.
+  - type: textarea
+    id: sonuc
+    attributes:
+      label: Sonuç
+      description: Sayfanın ürettiği ölçüm verisi. Lütfen değiştirmeyin; geçersiz veri sıralamaya alınmaz.
+      render: json
+    validations:
+      required: true
+  - type: input
+    id: cihaz
+    attributes:
+      label: Cihaz
+      description: İsteğe bağlı kısa açıklama, ör. "2020 dizüstü" veya "masaüstü, güç tasarrufu kapalı".
+    validations:
+      required: false

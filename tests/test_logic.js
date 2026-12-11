@@ -28,7 +28,7 @@ assert.deepEqual(lineDiff('a','a\nb').map(d=>d.type),['same','add']);
 for(const kind of Object.keys(META)) {
   const t=explain({kind,name:'veri',lineNos:[3,7],inLoop:true,attrs:['x']});
   assert.ok(t.includes('satır 3, 7'),kind);
-  assert.ok(t.includes('döngünün içinde')||t.includes('döngü')&&META[kind].algo||kind==='numpy'||kind==='strjoin',kind);
+  assert.ok(t.includes('döngünün içinde')||t.includes('döngü')&&(META[kind].algo||kind.startsWith('js_'))||kind==='numpy'||kind==='strjoin',kind);
 }
 // Algorithm patterns explain the specific variant
 assert.ok(explain({kind:'nestedpair',variant:'sum',name:'a',lineNos:[2,3]}).includes('hedef - x'));
@@ -39,7 +39,8 @@ for(const k of ['nestedpair','sortinloop','aggloop']) assert.ok(META[k].algo&&ME
 // Errors and languages
 assert.equal(cleanError('Traceback (most recent call last):\n  File "x", line 1\nValueError: bozuk'),'Beklenmeyen bir hata oluştu: ValueError: bozuk');
 assert.equal(cleanError('tek satır'),'tek satır');
-assert.equal(readyLanguages().length,1);
+assert.deepEqual(readyLanguages().map(l=>l.id),['python','javascript']);
+assert.ok(LANGUAGES.javascript.staticOnly && LANGUAGES.javascript.runtime==='acornjs');
 assert.equal(LANGUAGES.python.runtime,'pyodide');
 // Growth uses repeated inner calls: tiny per-call times count when the timed sample is long enough
 assert.equal(estimateGrowth([100,300,1000,3000].map(n=>({n,t:1e-8*n,inner:200}))).label.startsWith('O(n)'),true);
@@ -84,3 +85,47 @@ console.log('Frontend logic tests passed.');
   assert.ok(st.join(' ').includes('hız ölçülmedi'));
   console.log('Phase 3 logic tests passed.');
 })().catch(e=>{console.error(e);process.exitCode=1;});
+
+// Phase 5: learning mode
+const {QUIZ, quizGrade, quizLevel} = require('../js/quiz.js');
+assert.equal(QUIZ.length, 10);
+for (const q of QUIZ) { assert.ok(q.options.length >= 2 && q.answer >= 0 && q.answer < q.options.length && q.why.length > 40, q.q); }
+let qg = quizGrade({0: 1, 1: 0});
+assert.deepEqual([qg.correct, qg.answered, qg.done, qg.wrong], [1, 2, false, [1]]);
+qg = quizGrade(Object.fromEntries(QUIZ.map((q, i) => [i, q.answer])));
+assert.ok(qg.done && qg.correct === 10 && !qg.wrong.length);
+assert.ok(quizLevel(10, 10).startsWith('Kusursuz'));
+assert.ok(quizLevel(3, 10).startsWith('Isınma'));
+const {PROBLEMS} = require('../js/problems.js');
+for (const [k, p] of Object.entries(PROBLEMS)) assert.ok(p.statement && p.src.startsWith('def ') && Array.isArray(p.input) && ['Kolay','Orta','Zor'].includes(p.level), k);
+console.log('Phase 5 logic tests passed.');
+
+// Phase 5: community hardware comparison
+const HW = require('../js/hardware.js');
+assert.equal(HW.hwScore({...HW.HW_REFERENCE}), 1000);
+assert.equal(HW.hwScore(Object.fromEntries(HW.HW_IDS.map(id => [id, HW.HW_REFERENCE[id] / 2]))), 2000);
+assert.equal(HW.hwScore({list_member: 1}), null);
+const dev = HW.hwDevice({userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0', hardwareConcurrency: 8, deviceMemory: 8});
+assert.deepEqual(dev, {browser: 'Edge 131', os: 'Windows', cores: 8, memoryGB: 8});
+assert.equal(HW.hwDevice({userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15'}).browser, 'Safari 17');
+const entry = HW.hwEntry({version: '2.5.0', python: '3.12.1', tests: HW.HW_IDS.map(id => ({id, ms: HW.HW_REFERENCE[id]}))}, {userAgent: 'X Firefox/133.0 Linux', hardwareConcurrency: 4}, new Date('2026-12-11'));
+assert.equal(entry.score, 1000); assert.equal(entry.date, '2026-12-11'); assert.ok(!JSON.stringify(entry).includes('Mozilla'));
+const url = new URL(HW.hwIssueUrl(entry, 'eski dizüstü'));
+assert.equal(url.searchParams.get('template'), 'donanim.yml');
+assert.ok(url.searchParams.get('title').startsWith('[Donanım] 1000 puan · Linux · Firefox 133'));
+const body = '### Sonuç\n\n```json\n' + url.searchParams.get('sonuc') + '\n```\n\n### Cihaz\n\neski dizüstü';
+const parsed = HW.hwParseIssue({title: url.searchParams.get('title'), body, labels: [], html_url: 'https://github.com/x/1', user: {login: 'u'}});
+assert.equal(parsed.score, 1000); assert.equal(parsed.note, 'eski dizüstü'); assert.equal(parsed.device.cores, 4);
+// The score is recomputed from the times, not trusted from the issue
+const forged = JSON.parse(url.searchParams.get('sonuc')); forged.score = 999999;
+assert.equal(HW.hwParseIssue({title: '[Donanım] x', body: '```json\n' + JSON.stringify(forged) + '\n```', labels: []}).score, 1000);
+// Rejected: other issues, pull requests, missing tests, absurd values, issues marked invalid
+assert.equal(HW.hwParseIssue({title: 'Hata', body}), null);
+assert.equal(HW.hwParseIssue({title: '[Donanım] x', body, pull_request: {}}), null);
+assert.equal(HW.hwParseIssue({title: '[Donanım] x', body, labels: [{name: 'gecersiz'}]}), null);
+const bad = JSON.parse(url.searchParams.get('sonuc')); bad.tests.sort_ints = -1;
+assert.equal(HW.hwParseIssue({title: '[Donanım] x', body: '```json\n' + JSON.stringify(bad) + '\n```'}), null);
+assert.equal(HW.hwParseIssue({title: '[Donanım] x', body: '```json\n{bozuk\n```'}), null);
+assert.equal(HW.hwPercentile(1500, [{score: 1000}, {score: 2000}]), 50);
+assert.equal(HW.hwPercentile(1500, []), null);
+console.log('Phase 5 hardware tests passed.');

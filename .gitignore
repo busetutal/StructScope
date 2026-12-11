@@ -19,3 +19,6 @@ desktop.ini
 structscope-*.json
 structscope-*.csv
 structscope-*.html
+
+# JavaScript çekirdeği testi için yerel acorn
+.acorn/

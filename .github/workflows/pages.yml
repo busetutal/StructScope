@@ -28,6 +28,10 @@ jobs:
       - run: python -m unittest discover -s tests -v
       - run: node tests/test_logic.js
       - run: node tests/test_engine.js
+      - name: JavaScript çekirdeği
+        run: |
+          npm i --no-save --prefix "$RUNNER_TEMP/acorn" acorn@8.14.0
+          NODE_PATH="$RUNNER_TEMP/acorn/node_modules" node tests/test_js_core.js
 
   deploy:
     needs: test
@@ -40,7 +44,7 @@ jobs:
       - name: Yayın klasörünü hazırla
         run: |
           mkdir _site
-          cp -r index.html css js python .nojekyll _site/
+          cp -r index.html css js python javascript .nojekyll _site/
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

@@ -12,7 +12,7 @@ import sys
 import time
 from collections import Counter, deque
 
-VERSION = '2.4.0'
+VERSION = '2.5.0'
 _sources = {}
 
 
@@ -84,7 +84,10 @@ def _classic(src, tree, fn, params):
             reason = 'İç içe fonksiyon/sınıf kapsamı için otomatik dönüşüm yapılmıyor.'
         local_set = kind == 'membership' and name not in params
         assign = local_defs.get(name)
-        if name not in params and not local_set:
+        # q = [] ... q.append(x) ... q.pop(0): a local queue becomes deque()
+        local_queue = (kind == 'pop0' and name not in params and assign is not None
+                       and isinstance(assign.value, ast.List) and not assign.value.elts)
+        if name not in params and not local_set and not local_queue:
             reason = 'Bu sürüm deque/Counter dönüşümünde doğrudan parametreyi destekliyor.'
         if local_set and not (isinstance(assign.value, ast.List) and not assign.value.elts):
             reason = 'Yerel koleksiyon doğrudan boş liste olarak tanımlanmalı.'
@@ -94,7 +97,7 @@ def _classic(src, tree, fn, params):
                 continue
             p = parents.get(n)
             if isinstance(n.ctx, ast.Store):
-                if not (local_set and p is assign) and not (queue_copy and p is first):
+                if not ((local_set or local_queue) and p is assign) and not (queue_copy and p is first):
                     reason = 'Koleksiyon yeniden atanıyor; dönüşüm yalnızca öneri olarak sunuluyor.'
                 continue
             permitted = False
@@ -108,9 +111,11 @@ def _classic(src, tree, fn, params):
                 permitted = not local_set and kind != 'pop0'
             if isinstance(p, ast.While) and p.test is n:
                 permitted = True
+            if local_queue and (isinstance(p, ast.If) and p.test is n or isinstance(p, ast.UnaryOp) and isinstance(p.op, ast.Not)):
+                permitted = True
             if isinstance(p, ast.Attribute) and isinstance(parents.get(p), ast.Call):
                 call = parents[p]
-                if local_set and p.attr == 'append' and len(call.args) == 1:
+                if (local_set or local_queue) and p.attr == 'append' and len(call.args) == 1:
                     permitted = True
                 elif kind == 'count' and p.attr == 'count' and len(call.args) == 1:
                     permitted = True
@@ -152,6 +157,8 @@ def _classic(src, tree, fn, params):
                 self.generic_visit(n)
                 if local_set and any(_name(t, name) for t in n.targets):
                     n.value = ast.Call(ast.Name('set', ast.Load()), [], [])
+                if local_queue and any(_name(t, name) for t in n.targets):
+                    n.value = ast.Call(ast.Name('deque', ast.Load()), [], [])
                 if queue_copy and n.lineno == first.lineno:
                     n.value.func.id = 'deque'
                 return n
@@ -159,13 +166,17 @@ def _classic(src, tree, fn, params):
         newfn = Rewrite().visit(newfn)
         if queue_copy:
             f.update(prepConstructor='deque', prepDest=name, prepIndex=offset)
-        elif not local_set:
+        elif not local_set and not local_queue:
             constructor = {'membership': 'set', 'count': 'Counter', 'pop0': 'deque'}[kind]
             dest = name if kind == 'pop0' else prefix
             prep = ast.parse(f'{dest} = {constructor}({name})').body[0]
             idx = 1 if isinstance(newfn.body[0], ast.Expr) and isinstance(newfn.body[0].value, ast.Constant) and isinstance(newfn.body[0].value.value, str) else 0
             newfn.body.insert(idx, prep)
             f.update(prepConstructor=constructor, prepDest=dest, prepIndex=idx)
+        needed = 'deque' if kind == 'pop0' else 'Counter' if kind == 'count' else None
+        if needed and not any(isinstance(n, ast.ImportFrom) and n.module == 'collections' and any(x.name == needed and x.asname is None for x in n.names) for n in newtree.body):
+            # The copied alternative must run on its own, outside StructScope.
+            newtree.body.insert(_doc_offset(newtree.body), ast.ImportFrom('collections', [ast.alias(needed)], 0))
         ast.fix_missing_locations(newtree)
         # AST visitor mutates the function object already present in newtree.
         f.update(safe=True, altSrc=ast.unparse(newtree),
@@ -395,12 +406,20 @@ def find_heap(tree, fn, params):
         off = _doc_offset(fn.body)
         define = None
         reason = None
+        first = fn.body[off] if len(fn.body) > off else None
+        param_copy = (name in params and isinstance(first, ast.Assign) and len(first.targets) == 1 and _name(first.targets[0], name)
+                      and isinstance(first.value, ast.Call) and isinstance(first.value.func, ast.Name) and first.value.func.id in ('list', 'sorted')
+                      and len(first.value.args) == 1 and _name(first.value.args[0], name) and not first.value.keywords)
+        if param_copy:
+            define = first
         if 'heapq' in _bound_names(tree):
             reason = '`heapq` adı kodda başka bir şey için kullanılıyor.'
         for n in ast.walk(fn):
             if not _name(n, name):
                 continue
             p = parents.get(n)
+            if param_copy and (p is first or p is first.value):
+                continue
             if isinstance(n.ctx, ast.Store):
                 stmt = p
                 if (define is None and name not in params and isinstance(stmt, ast.Assign) and stmt in fn.body
@@ -994,6 +1013,61 @@ def verify(src, alt, fname, cases):
                 note='Sonuç, girdi sonrası durum, hata ve stdout kontrol edildi. Test başarısı genel doğruluk kanıtı değildir.')
 
 
+# ---------------------------------------------------------------------------
+# Standard hardware benchmark (community comparison). Fixed sizes and seeds so that
+# results from different devices are comparable.
+# ---------------------------------------------------------------------------
+
+def hardware_bench(repeats=5):
+    rnd = random.Random(2026)
+    data = [rnd.randrange(10_000) for _ in range(2_000)]
+    queries = [rnd.randrange(10_000) for _ in range(2_000)]
+    big = [rnd.randrange(1_000_000) for _ in range(100_000)]
+
+    def list_member():
+        return sum(1 for q in queries if q in data)
+
+    def set_member():
+        s = set(data)
+        return sum(1 for q in queries if q in s)
+
+    def list_queue():
+        q = list(range(20_000))
+        while q:
+            q.pop(0)
+
+    def deque_queue():
+        q = deque(range(20_000))
+        while q:
+            q.popleft()
+
+    def sort_ints():
+        return sorted(big)
+
+    def dict_build():
+        return {x: i for i, x in enumerate(big)}
+
+    # (id, label, function, inner repetitions): fast tests repeat inside one timed sample so that
+    # every sample stays well above the browser timer step; the reported time is per call.
+    tests = [('list_member', 'Liste üyeliği (2.000 × 2.000)', list_member, 1),
+             ('set_member', 'set üyeliği (2.000 × 2.000)', set_member, 40),
+             ('list_queue', 'list.pop(0) kuyruğu (20.000)', list_queue, 1),
+             ('deque_queue', 'deque.popleft kuyruğu (20.000)', deque_queue, 8),
+             ('sort_ints', 'Sıralama (100.000 sayı)', sort_ints, 1),
+             ('dict_build', 'Sözlük kurma (100.000)', dict_build, 1)]
+    out = []
+    for tid, label, fn, inner in tests:
+        fn()  # warmup
+        times = []
+        for _ in range(repeats):
+            t0 = time.perf_counter()
+            for _ in range(inner):
+                fn()
+            times.append((time.perf_counter() - t0) / inner)
+        out.append(dict(id=tid, label=label, ms=round(statistics.median(times) * 1000, 3)))
+    return dict(version=VERSION, python=platform.python_version(), platform=sys.platform, repeats=repeats, tests=out)
+
+
 def make_args(n, k, seed, scenario='random', queries='many'):
     """queries: 'many' (all lists size n), 'one' (first list size 1) or an int (first list size)."""
     rnd = random.Random(seed)
@@ -1226,6 +1300,8 @@ def _dispatch(raw):
     op = m['op']
     if op == 'analyze':
         return result(analyze(m['src']))
+    if op == 'hwbench':
+        return result(hardware_bench())
     if op == 'meta':
         return result(dict(version=VERSION, python=platform.python_version(), platform=sys.platform, timer='perf_counter', estimator='median', seedRule='n * 7 + 1', repeats=5))
     if op == 'verify':
