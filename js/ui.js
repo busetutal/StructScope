@@ -53,7 +53,84 @@ function growthHTML(O,run) {
   if(S.queries==='custom') return '';
   const g1=estimateGrowth(O.pts), g2=estimateGrowth(run.pts);
   const part=(name,g)=>g?`${name} ≈ <b>${esc(g.label)}</b> <span class="mut">(eğim ${g.slope.toFixed(2)}${g.reliable?'':', uyum zayıf'})</span>`:`${name}: <span class="mut">belirlenemedi (süreler saat çözünürlüğüne yakın veya yeterli boyut yok)</span>`;
-  return `<p class="growth">Ölçümden büyüme tahmini: ${part('orijinal',g1)} · ${part('alternatif',g2)}</p><p class="mut">Tahmin, farklı n değerlerindeki medyan sürelerin log–log eğimidir; bütün fonksiyonu kapsar ve ölçülen aralık için geçerlidir. Teorik karmaşıklık kanıtı değildir.</p>`;
+  return `<p class="growth">Ölçümden büyüme tahmini: ${part('orijinal',g1)} · ${part('alternatif',g2)}</p><p class="mut">Tahmin, farklı n değerlerindeki medyan sürelerin log–log eğimidir; bütün fonksiyonu kapsar ve ölçülen aralık için geçerlidir. Teorik karmaşıklık kanıtı değildir.</p>`+scaleHTML(g1,g2);
+}
+const SIM_SIZES=[100000,1000000,10000000];
+function scaleHTML(g1,g2) {
+  if(!g1&&!g2) return '';
+  const N=S.simN||1000000;
+  const e1=extrapolate(g1,N), e2=extrapolate(g2,N);
+  const cell=(name,e,g)=>`<div class="sim-cell"><span class="mut">${name}</span><b>${e?(fmtLong(e.t)||fmtT(e.t)):'—'}</b><span class="mut">${e?'':g?'uyum zayıf, tahmin edilmedi':'büyüme belirlenemedi'}</span></div>`;
+  let h=`<div class="sim"><div class="sim-head"><b>Ölçek simülasyonu</b> <span class="badge warn">tahmin · ölçüm değil</span><label>n = <select class="simsel">${SIM_SIZES.map(n=>`<option value="${n}" ${n===N?'selected':''}>${fmtN(n)}</option>`).join('')}</select></label></div>`;
+  h+=`<div class="sim-grid">${cell('Orijinal',e1,g1)}${cell('Alternatif',e2,g2)}${e1&&e2?`<div class="sim-cell"><span class="mut">Tahmini oran</span><b>${e1.t/e2.t>=100?fmtN(Math.round(e1.t/e2.t)):(e1.t/e2.t).toFixed(1)}×</b><span class="mut">orijinal / alternatif</span></div>`:''}</div>`;
+  const far=(e1&&e1.far)||(e2&&e2.far);
+  h+=`<p class="mut">Ölçülen eğri (en çok n = ${fmtN((g1||g2).nmax)}) ${fmtN(N)} değerine uzatıldı. ${far?'Bu, ölçülen aralığın 100 katından fazla; önbellek, bellek yetmezliği ve çöp toplayıcı gibi etkiler sonucu büyük ölçüde değiştirebilir. ':''}Bellek ve tarayıcı süre sınırı (25 sn) hesaba katılmadı.</p></div>`;
+  return h;
+}
+function heatBlock(src,prof,title,cls) {
+  if(!prof) return '';
+  if(prof.error) return `<div><p class="ctitle ${cls}">${title}</p><div class="msg err">${esc(prof.error)}</div></div>`;
+  const {byLine,top}=heatLines(prof);
+  const rows=src.split('\n').map((l,i)=>{
+    const st=byLine.get(i+1), share=st?st.share:0;
+    const pct=st?(share*100<0.1&&share>0?'<0.1':(share*100).toFixed(share*100<10?1:0))+'%':'';
+    return `<span class="ln heat" style="--h:${Math.min(1,share*1.15).toFixed(3)}"><b class="number">${i+1}</b><span class="hcode">${esc(l)||' '}</span><span class="hmeta">${st?`${pct} · ${fmtN(st.hits)}×`:''}</span></span>`;
+  }).join('');
+  return `<div><p class="ctitle ${cls}">${title}</p><pre class="code heatmap">${rows}</pre>${top?`<p class="mut">En sıcak satır: <b>${top.line}</b> · sürenin %${(top.share*100).toFixed(0)}'i · ${fmtN(top.hits)} kez çalıştı.${prof.partial?' İzleme süre bütçesinde kesildi; paylar kısmi çalışmaya aittir.':''}</p>`:''}</div>`;
+}
+function heatmapHTML(f) {
+  const P=S.res[f.id].profile; if(!P) return '';
+  return `<div class="experiment"><h3>Satır bazlı darboğaz ısı haritası <span class="mut">· n = ${fmtN(P.n)}</span></h3><p class="mut">Her satırın, fonksiyonun izlenen süresi içindeki payı ve kaç kez çalıştığı. Bir satırdaki çağrıların (ör. <code>x in liste</code>, <code>list.count</code>) maliyeti o satıra yazılır. Satır izleyici yavaşlattığı için mutlak süreler değil yalnızca paylar anlamlıdır.</p><div class="cols">${heatBlock(S.src,P.original,'Orijinal','o')}${heatBlock(f.altSrc,P.alternative,'Alternatif','a')}</div></div>`;
+}
+function mapAxes(f) {
+  const k=S.A.P.params.length, maxn=+$('maxn').value;
+  const cols=[100,1000,10000].filter(n=>n<=Math.max(1000,maxn));
+  if(k>=2) return {rows:[1,10,100,1000].map(q=>({key:q,label:fmtN(q),nq:q})),cols,rowTitle:`1. parametre (${esc(S.A.P.params[0])}) boyutu`,colTitle:'diğer parametrelerin boyutu (n)',scenario:S.scenarios[0]==='custom'?'random':S.scenarios[0]};
+  return {rows:Object.entries(SCENARIOS).map(([key,label])=>({key,label,scenario:key})),cols,rowTitle:'veri dağılımı',colTitle:'liste boyutu (n)'};
+}
+function mapHTML(f) {
+  const M=S.res[f.id].map;
+  if(!M) return S.queries==='custom'?'':`<div class="experiment"><h3>Kazanan haritası</h3><p class="mut">${S.A.P.params.length>=2?'İlk parametrenin boyutu (çoğu zaman sorgu sayısı) ile diğer listelerin boyutunu birlikte değiştirerek':'Veri dağılımı ile liste boyutunu birlikte değiştirerek'} hangi sürümün nerede kazandığını gerçek ölçümlerle gösterir. Hücre başına 1 ısınma + 3 ölçüm yapılır, birkaç saniye sürer.</p><button class="ghost map-run" data-f="${f.id}">Kazanan haritasını çıkar →</button></div>`;
+  const ax=M.axes;
+  let h=`<div class="experiment"><h3>Kazanan haritası</h3><div class="table-wrap"><table class="winmap"><thead><tr><th>${ax.rowTitle} ↓ · ${ax.colTitle} →</th>${ax.cols.map(n=>`<th>${fmtN(n)}</th>`).join('')}</tr></thead><tbody>`;
+  for(const r of ax.rows) {
+    h+=`<tr><th>${esc(r.label)}</th>`;
+    for(const n of ax.cols) {
+      const c=M.cells[r.key+'|'+n];
+      if(!c) {h+=`<td class="wm pending">…</td>`;continue;}
+      const k=classifyCell(c.o,c.a);
+      const title=k.kind==='none'?k.label:`orijinal ${fmtT(c.o.t)} · alternatif ${fmtT(c.a.t)}`;
+      const strength=k.ratio?Math.min(1,Math.abs(Math.log10(k.ratio))/2):0;
+      h+=`<td class="wm ${k.kind}" style="--s:${(0.25+0.75*strength).toFixed(2)}" title="${esc(title)}"><b>${k.kind==='none'?'—':k.label}</b><span>${{alt:META[f.kind].altName,orig:'orijinal',tie:'fark yok',none:esc(k.label)}[k.kind]}</span></td>`;
+    }
+    h+='</tr>';
+  }
+  h+=`</tbody></table></div><div class="legend"><span><i style="background:var(--alt)"></i>Alternatif hızlı</span><span><i style="background:var(--orig)"></i>Orijinal hızlı</span><span><i style="background:var(--line)"></i>Fark yok / aralıklar örtüşüyor</span></div><p class="mut">Değer: orijinal süre / alternatif süre (medyan). Renk koyulaştıkça fark büyür. Ölçülmeyen hücrelere sonuç yazılmaz.${M.done?'':' Ölçüm sürüyor…'}</p></div>`;
+  return h;
+}
+async function runMap(f) {
+  if(busy) return;
+  const R=S.res[f.id], ax=mapAxes(f);
+  R.map={axes:ax,cells:{},done:false};
+  setBusy(true);$('bar').style.width='0%';
+  const total=ax.rows.length*ax.cols.length; let i=0;
+  try {
+    for(const r of ax.rows) for(const n of ax.cols) {
+      const base={fname:S.A.P.fname,k:S.A.P.params.length,custom:S.custom,queries:'many',scenario:r.scenario||ax.scenario,n,repeats:3,cap:.25};
+      if(r.nq!=null) base.nq=r.nq;
+      setStatus(`Kazanan haritası · ${r.label} × n=${fmtN(n)}…`);
+      const order=i%2?['a','o']:['o','a'], cell={};
+      for(const v of order) {
+        const res=await Engine.call({...base,op:'bench',src:v==='o'?S.src:f.altSrc});
+        cell[v]=res;
+      }
+      R.map.cells[r.key+'|'+n]=cell; i++;
+      $('bar').style.width=(i/total*100)+'%'; renderResult(f);
+    }
+    R.map.done=true; setStatus('Kazanan haritası tamamlandı.');
+  } catch(e) {
+    setStatus('Kazanan haritası tamamlanamadı: '+(e.message||e));
+  } finally {setBusy(false);renderResult(f);}
 }
 function verificationHTML(v) {
   if (!v) return '';
@@ -94,8 +171,12 @@ function renderResult(f) {
     }
     h+='</div>';
   }
+  if(R.profile) h+=heatmapHTML(f);
+  if(Object.values(R.runs).some(r=>r.verify?.status==='same'&&r.pts.length)) h+=mapHTML(f);
   if(R.trace) h+=`<button class="ghost trace-open" data-f="${f.id}">Özel girdimi adım adım izle →</button>`;
   root.innerHTML=h;
+  root.querySelectorAll('.simsel').forEach(sel=>sel.onchange=()=>{S.simN=+sel.value;S.A.findings.forEach(renderResult);});
+  root.querySelectorAll('.map-run').forEach(b=>b.onclick=()=>runMap(f));
   root.querySelectorAll('.logbox').forEach(c=>c.onchange=()=>{S.log=c.checked;S.A.findings.forEach(renderResult);});
   root.querySelectorAll('.trace-open').forEach(b=>b.onclick=()=>playAnim(f));
 }
@@ -120,7 +201,7 @@ async function run() {
     const scenarios=queries==='custom'?['custom']:$('scenario').value==='all'?Object.keys(SCENARIOS):[$('scenario').value];
     const customN=Math.max(1,...custom.map(x=>Array.isArray(x)?x.length:1));
     const sizes=queries==='custom'?[customN]:[100,300,1000,3000,10000,30000].filter(n=>n<=+$('maxn').value);
-    S={src,A,custom,queries,scenarios,sizes,res:{},originals:{},log:false,complete:false,date:new Date().toISOString(),environment:await Engine.call({op:'meta'})};
+    S={src,A,custom,queries,scenarios,sizes,res:{},originals:{},log:false,simN:1000000,complete:false,date:new Date().toISOString(),environment:await Engine.call({op:'meta'})};
     S.environment.browser=navigator.userAgent; S.environment.hardwareConcurrency=navigator.hardwareConcurrency||null;
     A.findings.forEach(f=>S.res[f.id]={runs:{}}); renderCards();
     const safe=A.findings.filter(f=>f.safe);
@@ -163,6 +244,20 @@ async function run() {
         }
       }
     }
+    // Line heatmap: one traced run per accepted variant at a moderate size.
+    for(const f of safe) {
+      const entry=Object.entries(S.res[f.id].runs).find(([,r])=>r.verify?.status==='same');
+      if(!entry) continue;
+      const [scenario]=entry;
+      const n=queries==='custom'?customN:Math.min(1000,Math.max(...sizes));
+      const base={op:'profile',fname:A.P.fname,k:A.P.params.length,custom,scenario,queries,n};
+      setStatus('Satır ısı haritası hazırlanıyor…');
+      try {
+        const original=await Engine.call({...base,src},20000);
+        const alternative=await Engine.call({...base,src:f.altSrc},20000);
+        S.res[f.id].profile={n,original,alternative};renderResult(f);
+      } catch(e) { if(!Engine.ready) await Engine.ensure(setStatus); }
+    }
     for(const f of safe) {
       setStatus('Özel girdinin satır izleri hazırlanıyor…');
       const base={op:'trace',fname:A.P.fname,k:A.P.params.length,custom};
@@ -191,7 +286,7 @@ function selectLine(ta,line) {
   try{ta.focus();ta.setSelectionRange(start,start+(lines[line-1]||'').length);}catch{}
 }
 function reportData() {
-  return {app:'StructScope',version:'2.1.0',completed:S.complete,createdAt:S.date,
+  return {app:'StructScope',version:'2.2.0',completed:S.complete,createdAt:S.date,
     environment:S.environment,method:{estimator:'median',repeats:5,warmups:1,inputCopyExcluded:true,preparationIncluded:true,timeoutSeconds:25,seedRule:'n * 7 + 1',verification:'return + arguments after call + stdout + exceptions',limits:'Evidence on tested inputs, not a proof; WebAssembly runtime.'},
     code:S.src,input:S.custom,queries:S.queries,scenarios:S.scenarios,sizes:S.sizes,analysis:S.A,originals:S.originals,results:S.res};
 }
@@ -209,6 +304,10 @@ function reportText() {
       if(sm) lines.push(`n=${sm.n}; medyan ${fmtT(sm.tO)} → ${fmtT(sm.tA)}; oran=${sm.ratio.toFixed(2)}x${sm.noisy||sm.overlap?'; değişken / örtüşen ölçümler':''}`);
       if(r.error)lines.push(r.error);
     }
+    const P=S.res[f.id].profile;
+    if(P?.original?.lines?.length) { const t=heatLines(P.original).top; lines.push(`En sıcak satır (orijinal, n=${P.n}): ${t.line} · %${(t.share*100).toFixed(0)} · ${t.hits} kez`); }
+    const M=S.res[f.id].map;
+    if(M?.done) lines.push('Kazanan haritası: '+Object.entries(M.cells).map(([k,c])=>{const x=classifyCell(c.o,c.a);return `${k.replace('|',' × n=')}: ${x.kind==='alt'?'alternatif':x.kind==='orig'?'orijinal':x.kind==='tie'?'fark yok':'—'} (${x.label})`;}).join('; '));
     lines.push('');
   }
   lines.push('5 tekrar, medyan; hazırlık toplam süreye dahil. Sonuçlar bu ortamda ve test kapsamındadır. Eşdeğerlik kanıtı değildir.');
