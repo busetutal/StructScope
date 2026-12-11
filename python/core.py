@@ -12,7 +12,7 @@ import sys
 import time
 from collections import Counter, deque
 
-VERSION = '2.0.0'
+VERSION = '2.1.0'
 _sources = {}
 
 
@@ -31,9 +31,9 @@ def parse_source(src):
     params = [a.arg for a in fn.args.posonlyargs + fn.args.args]
     if not 1 <= len(params) <= 3:
         raise ValueError('İlk fonksiyon 1–3 parametre almalı.')
-    allowed = (ast.FunctionDef, ast.Import, ast.ImportFrom)
-    if any(not isinstance(n, allowed) for n in tree.body):
-        raise ValueError('Üst seviyede yalnızca import ve fonksiyon tanımları kullanın.')
+    allowed = (ast.FunctionDef, ast.ClassDef, ast.Import, ast.ImportFrom)
+    if any(not isinstance(n, allowed) and not _is_docstring(n) for n in tree.body):
+        raise ValueError('Üst seviyede yalnızca import, sınıf ve fonksiyon tanımları çalıştırılabilir; dosyada doğrudan çalışan komutlar var.')
     if any(isinstance(n, (ast.Global, ast.Nonlocal, ast.Yield, ast.YieldFrom, ast.Await)) for n in ast.walk(fn)):
         raise ValueError('Global/nonlocal durum ve generator fonksiyonlar desteklenmiyor.')
     return tree, fn, params
@@ -43,8 +43,7 @@ def _name(node, name):
     return isinstance(node, ast.Name) and node.id == name
 
 
-def analyze(src):
-    tree, fn, params = parse_source(src)
+def _classic(src, tree, fn, params):
     parents = {c: p for p in ast.walk(fn) for c in ast.iter_child_nodes(p)}
     local_defs = {}
     for n in fn.body:
@@ -172,7 +171,621 @@ def analyze(src):
         f.update(safe=True, altSrc=ast.unparse(newtree),
                  reason='Yapısal aday. Eşdeğerlik yalnızca çalıştırılan testlerle değerlendirilecek.')
         findings.append(f)
-    return dict(P=dict(fname=fn.name, params=params, lines=src.splitlines()), findings=findings)
+    for f in findings:
+        f['inLoop'] = any(_in_loop(n, parents) for (k, nm), hs in candidates.items() if (k, nm) == (f['kind'], f['name']) for n in hs)
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Shared helpers
+# ---------------------------------------------------------------------------
+
+class UserError(Exception):
+    """An error meant for the person using the app, with an optional line number."""
+
+    def __init__(self, message, line=None, text=None, hint=None):
+        super().__init__(message)
+        self.line, self.text, self.hint = line, text, hint
+
+    def as_dict(self):
+        return dict(message=str(self), line=self.line, text=self.text, hint=self.hint)
+
+
+_SYNTAX_TR = [
+    ('unterminated triple-quoted string', 'Üç tırnakla başlayan metin kapatılmamış.'),
+    ('unterminated string literal', 'Metin kapatılmamış: tırnak işaretinin eşi eksik.'),
+    ('unterminated f-string', 'f-string metni kapatılmamış: tırnak işaretinin eşi eksik.'),
+    ('was never closed', 'Açılan parantez kapatılmamış.'),
+    ('does not match opening parenthesis', 'Parantezler birbiriyle eşleşmiyor.'),
+    ('unmatched', 'Fazladan kapanan bir parantez var.'),
+    ("expected ':'", 'Satırın sonunda iki nokta (:) eksik.'),
+    ('expected an indented block', 'Bu satırdan sonra girintili bir blok bekleniyordu.'),
+    ('unexpected indent', 'Beklenmeyen girinti var.'),
+    ('unindent does not match', 'Girinti seviyesi üstteki satırlarla uyuşmuyor.'),
+    ('inconsistent use of tabs', 'Sekme (Tab) ve boşluk karışık kullanılmış.'),
+    ('invalid character', 'Python kodunda kullanılamayan bir karakter var.'),
+    ('invalid decimal literal', 'Sayı yazımı geçersiz.'),
+    ('unexpected EOF', 'Kod beklenmedik biçimde bitti.'),
+    ('invalid syntax', 'Geçersiz söz dizimi.'),
+]
+
+
+def syntax_error(e, src):
+    lines = src.splitlines()
+    line = e.lineno or None
+    text = lines[line - 1] if line and 0 < line <= len(lines) else (e.text or '').rstrip('\n')
+    msg = next((tr for key, tr in _SYNTAX_TR if key in (e.msg or '')), 'Python söz dizimi hatası.')
+    hint = None
+    last = len(lines)
+    while last and not lines[last - 1].strip():
+        last -= 1
+    if line and line >= last and any(k in (e.msg or '') for k in ('unterminated', 'never closed', 'EOF', 'expected an indented')):
+        hint = 'Hata son satırda. Kod yarıda kesilmiş olabilir; tamamını yapıştırdığından emin ol.'
+    return UserError(f'Satır {line}: {msg}' if line else msg, line=line, text=text, hint=hint)
+
+
+def _is_docstring(n):
+    return isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant) and isinstance(n.value.value, str)
+
+
+def _doc_offset(body):
+    return 1 if body and _is_docstring(body[0]) else 0
+
+
+def _parents(root):
+    return {c: p for p in ast.walk(root) for c in ast.iter_child_nodes(p)}
+
+
+def _in_loop(node, parents):
+    p = parents.get(node)
+    while p is not None:
+        if isinstance(p, (ast.For, ast.While, ast.comprehension, ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
+            return True
+        if isinstance(p, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+            return False
+        p = parents.get(p)
+    return False
+
+
+def _fresh(tree, base):
+    used = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)} | {a.arg for a in ast.walk(tree) if isinstance(a, ast.arg)}
+    while base in used:
+        base += '_'
+    return base
+
+
+def _bound_names(tree):
+    names = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)}
+    names |= {a.arg for a in ast.walk(tree) if isinstance(a, ast.arg)}
+    names |= {n.name for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.ClassDef))}
+    for n in ast.walk(tree):
+        if isinstance(n, (ast.Import, ast.ImportFrom)):
+            for a in n.names:
+                if not (isinstance(n, ast.Import) and a.asname is None):
+                    names.add(a.asname or a.name)
+    return names
+
+
+def _ensure_import(tree, module):
+    if any(isinstance(n, ast.Import) and any(a.name == module and a.asname is None for a in n.names) for n in tree.body):
+        return
+    tree.body.insert(_doc_offset(tree.body), ast.Import([ast.alias(module)]))
+
+
+def _stmt_lists(root):
+    for node in ast.walk(root):
+        for field in ('body', 'orelse', 'finalbody'):
+            seq = getattr(node, field, None)
+            if isinstance(seq, list) and seq and isinstance(seq[0], ast.stmt):
+                yield seq
+        if isinstance(node, ast.Try):
+            for h in node.handlers:
+                yield h.body
+
+
+def _method_call(node, attr, nargs=None):
+    """Return the receiver of `<receiver>.attr(...)` when node is such a call."""
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == attr and not node.keywords:
+        if nargs is None or len(node.args) == nargs:
+            return node.func.value
+    return None
+
+
+def _target_key(node):
+    """A comparable text for simple targets such as `a` or `self.items`."""
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+        return node.value.id + '.' + node.attr
+    return None
+
+
+def _has_call(node):
+    return any(isinstance(n, (ast.Call, ast.Await, ast.Yield, ast.NamedExpr)) for n in ast.walk(node))
+
+
+def _finding(kind, name, nodes, safe=False, **extra):
+    f = dict(kind=kind, name=name, lineNos=sorted({n.lineno for n in nodes}), safe=safe, sourceParam=None)
+    f.update(extra)
+    return f
+
+
+def _accept(f, tree):
+    ast.fix_missing_locations(tree)
+    f.update(safe=True, altSrc=ast.unparse(tree),
+             reason='Yapısal aday. Eşdeğerlik yalnızca çalıştırılan testlerle değerlendirilecek.')
+    return f
+
+
+def _fn_in(tree, name):
+    return next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == name)
+
+
+# ---------------------------------------------------------------------------
+# New transformation families (run mode)
+# ---------------------------------------------------------------------------
+
+def _insort_pairs(fn):
+    for seq in _stmt_lists(fn):
+        for i in range(len(seq) - 1):
+            a, b = seq[i], seq[i + 1]
+            if not (isinstance(a, ast.Expr) and isinstance(b, ast.Expr)):
+                continue
+            recv = _method_call(a.value, 'append', 1)
+            recv2 = _method_call(b.value, 'sort', 0)
+            if isinstance(recv, ast.Name) and isinstance(recv2, ast.Name) and recv.id == recv2.id:
+                yield seq, i, recv.id
+
+
+def find_insort(tree, fn, params):
+    out = []
+    parents = _parents(fn)
+    pairs = list(_insort_pairs(fn))
+    for name in sorted({p[2] for p in pairs}):
+        hits = [seq[i] for seq, i, n in pairs if n == name]
+        f = _finding('insort', name, hits, inLoop=any(_in_loop(h, parents) for h in hits),
+                     sourceParam=name if name in params else None)
+        if 'bisect' in _bound_names(tree):
+            f['reason'] = '`bisect` adı kodda başka bir şey için kullanılıyor.'
+            out.append(f)
+            continue
+        new = copy.deepcopy(tree)
+        newfn = _fn_in(new, fn.name)
+        for seq, i, n in sorted(_insort_pairs(newfn), key=lambda t: -t[1]):
+            if n != name:
+                continue
+            item = seq[i].value.args[0]
+            seq[i] = ast.copy_location(ast.Expr(ast.parse(f'bisect.insort({name}, __x)', mode='eval').body), seq[i])
+            seq[i].value.args[1] = item
+            del seq[i + 1]
+        _ensure_import(new, 'bisect')
+        out.append(_accept(f, new))
+    return out
+
+
+def _minremove_pairs(fn):
+    for seq in _stmt_lists(fn):
+        for i in range(len(seq) - 1):
+            a, b = seq[i], seq[i + 1]
+            if not (isinstance(a, ast.Assign) and len(a.targets) == 1 and isinstance(a.targets[0], ast.Name)):
+                continue
+            v = a.value
+            if not (isinstance(v, ast.Call) and _name(v.func, 'min') and len(v.args) == 1 and not v.keywords and isinstance(v.args[0], ast.Name)):
+                continue
+            if not isinstance(b, ast.Expr):
+                continue
+            recv = _method_call(b.value, 'remove', 1)
+            if _name(recv, v.args[0].id) and _name(b.value.args[0], a.targets[0].id):
+                yield seq, i, v.args[0].id
+
+
+def find_heap(tree, fn, params):
+    out = []
+    parents = _parents(fn)
+    pairs = list(_minremove_pairs(fn))
+    for name in sorted({p[2] for p in pairs}):
+        hits = [seq[i] for seq, i, n in pairs if n == name]
+        f = _finding('heap', name, hits, inLoop=any(_in_loop(h, parents) for h in hits),
+                     sourceParam=name if name in params else None)
+        pair_nodes = set()
+        for seq, i, n in pairs:
+            if n == name:
+                pair_nodes.add(seq[i].value)
+                pair_nodes.add(seq[i + 1].value.func)
+        off = _doc_offset(fn.body)
+        define = None
+        reason = None
+        if 'heapq' in _bound_names(tree):
+            reason = '`heapq` adı kodda başka bir şey için kullanılıyor.'
+        for n in ast.walk(fn):
+            if not _name(n, name):
+                continue
+            p = parents.get(n)
+            if isinstance(n.ctx, ast.Store):
+                stmt = p
+                if (define is None and name not in params and isinstance(stmt, ast.Assign) and stmt in fn.body
+                        and len(stmt.targets) == 1 and (isinstance(stmt.value, (ast.List, ast.ListComp))
+                        or (isinstance(stmt.value, ast.Call) and isinstance(stmt.value.func, ast.Name) and stmt.value.func.id in ('list', 'sorted')))):
+                    define = stmt
+                    continue
+                reason = 'Liste yeniden atanıyor; yığın (heap) dönüşümü güvenli değil.'
+                continue
+            ok = False
+            if p in pair_nodes:
+                ok = True
+            elif isinstance(p, ast.Call) and _name(p.func, 'len'):
+                ok = True
+            elif isinstance(p, (ast.While, ast.If)) and p.test is n:
+                ok = True
+            elif isinstance(p, ast.UnaryOp) and isinstance(p.op, ast.Not) and isinstance(parents.get(p), (ast.While, ast.If)):
+                ok = True
+            elif isinstance(p, ast.Attribute) and p.attr == 'append' and isinstance(parents.get(p), ast.Call) and len(parents[p].args) == 1:
+                ok = True
+            if not ok:
+                reason = 'Liste sırası veya içeriği başka bir yerde kullanılıyor; yığın düzeni farklı olacağından otomatik dönüşüm yapılmıyor.'
+        if name not in params and define is None and reason is None:
+            reason = 'Liste fonksiyonun başında tanımlanmalı (ör. `q = list(a)`).'
+        if reason:
+            f['reason'] = reason
+            out.append(f)
+            continue
+        new = copy.deepcopy(tree)
+        newfn = _fn_in(new, fn.name)
+        for seq, i, n in sorted(_minremove_pairs(newfn), key=lambda t: -t[1]):
+            if n == name:
+                seq[i].value = ast.parse(f'heapq.heappop({name})', mode='eval').body
+                del seq[i + 1]
+
+        class Push(ast.NodeTransformer):
+            def visit_Call(self, c):
+                self.generic_visit(c)
+                if _name(_method_call(c, 'append', 1), name):
+                    call = ast.parse(f'heapq.heappush({name}, __x)', mode='eval').body
+                    call.args[1] = c.args[0]
+                    return ast.copy_location(call, c)
+                return c
+        Push().visit(newfn)
+        heapify = ast.parse(f'heapq.heapify({name})').body[0]
+        if define is None:
+            newfn.body.insert(_doc_offset(newfn.body), heapify)
+        else:
+            idx = fn.body.index(define)
+            newfn.body.insert(idx + 1, heapify)
+        _ensure_import(new, 'heapq')
+        out.append(_accept(f, new))
+    return out
+
+
+def find_index(tree, fn, params):
+    out = []
+    parents = _parents(fn)
+    calls = {}
+    for n in ast.walk(fn):
+        recv = _method_call(n, 'index', 1)
+        if isinstance(recv, ast.Name):
+            calls.setdefault(recv.id, []).append(n)
+    for name, hits in sorted(calls.items()):
+        f = _finding('index', name, hits, inLoop=any(_in_loop(h, parents) for h in hits),
+                     sourceParam=name if name in params else None)
+        if not f['inLoop']:
+            continue
+        reason = None
+        if name not in params:
+            reason = 'Bu sürüm yalnızca parametre olarak gelen listede konum sözlüğü kuruyor.'
+        for h in hits:
+            if _has_call(h.args[0]):
+                reason = 'Aranan değer bir fonksiyon çağrısı içeriyor; iki kez çalışmaması için otomatik dönüşüm yapılmıyor.'
+        for n in ast.walk(fn):
+            if not _name(n, name):
+                continue
+            p = parents.get(n)
+            if isinstance(n.ctx, ast.Store):
+                reason = 'Liste yeniden atanıyor; konum sözlüğü güncel kalmaz.'
+                continue
+            ok = (isinstance(p, ast.Attribute) and p.attr == 'index' and parents.get(p) in hits)
+            ok = ok or (isinstance(p, ast.Call) and _name(p.func, 'len'))
+            ok = ok or (isinstance(p, ast.Compare) and any(r is n and isinstance(o, (ast.In, ast.NotIn)) for o, r in zip(p.ops, p.comparators)))
+            ok = ok or (isinstance(p, (ast.For, ast.comprehension)) and p.iter is n)
+            ok = ok or (isinstance(p, ast.Subscript) and p.value is n and isinstance(p.ctx, ast.Load))
+            if not ok:
+                reason = 'Liste değiştiriliyor veya başka bir fonksiyona veriliyor; konum sözlüğü güncel kalmayabilir.'
+        if reason:
+            f['reason'] = reason
+            out.append(f)
+            continue
+        new = copy.deepcopy(tree)
+        newfn = _fn_in(new, fn.name)
+        pos = _fresh(new, '__sc_pos')
+        i_, v_ = _fresh(new, '__sc_i'), _fresh(new, '__sc_v')
+
+        class Lookup(ast.NodeTransformer):
+            def visit_Call(self, c):
+                self.generic_visit(c)
+                if _name(_method_call(c, 'index', 1), name):
+                    k = c.args[0]
+                    expr = ast.IfExp(
+                        test=ast.Compare(copy.deepcopy(k), [ast.In()], [ast.Name(pos, ast.Load())]),
+                        body=ast.Subscript(ast.Name(pos, ast.Load()), copy.deepcopy(k), ast.Load()),
+                        orelse=ast.Call(ast.Attribute(ast.Name(name, ast.Load()), 'index', ast.Load()), [copy.deepcopy(k)], []))
+                    return ast.copy_location(expr, c)
+                return c
+        Lookup().visit(newfn)
+        prep = ast.parse(f'{pos} = {{}}\nfor {i_}, {v_} in enumerate({name}):\n    {pos}.setdefault({v_}, {i_})').body
+        idx = _doc_offset(newfn.body)
+        newfn.body[idx:idx] = prep
+        out.append(_accept(f, new))
+    return out
+
+
+def find_slots(tree, fn, params):
+    out = []
+    classes = [n for n in tree.body if isinstance(n, ast.ClassDef)]
+    used_calls = {n.func.id for n in ast.walk(fn) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
+    for cls in classes:
+        if cls.name not in used_calls:
+            continue
+        hits = [n for n in ast.walk(fn) if isinstance(n, ast.Call) and _name(n.func, cls.name)]
+        f = _finding('slots', cls.name, hits, inLoop=any(_in_loop(h, _parents(fn)) for h in hits), className=cls.name)
+        reason = None
+        attrs = []
+        if cls.decorator_list or cls.keywords or any(not _name(b, 'object') for b in cls.bases):
+            reason = 'Sınıf kalıtım, dekoratör veya metasınıf kullanıyor; __slots__ otomatik eklenmiyor.'
+        for item in cls.body:
+            if _is_docstring(item) or isinstance(item, ast.Pass):
+                continue
+            if not isinstance(item, ast.FunctionDef) or item.decorator_list:
+                reason = 'Sınıf gövdesinde sınıf değişkeni veya dekoratörlü metot var; __slots__ otomatik eklenmiyor.'
+                continue
+            if not item.args.args:
+                continue
+            me = item.args.args[0].arg
+            for n in ast.walk(item):
+                if isinstance(n, ast.Attribute) and isinstance(n.ctx, (ast.Store, ast.Del)) and _name(n.value, me) and n.attr not in attrs:
+                    attrs.append(n.attr)
+        if not attrs and not reason:
+            reason = 'Sınıfta self üzerinde tanımlanan bir alan bulunamadı.'
+        own = {id(n) for n in ast.walk(cls)}
+        for n in ast.walk(tree):
+            if isinstance(n, ast.Attribute) and n.attr in ('__dict__', '__slots__', '__weakref__'):
+                reason = 'Kod __dict__/__slots__/__weakref__ kullanıyor; __slots__ davranışı değiştirebilir.'
+            if isinstance(n, ast.Name) and n.id in ('vars', 'setattr', 'delattr'):
+                reason = 'Kod nesnelere dinamik alan ekleyebilir (vars/setattr); __slots__ otomatik eklenmiyor.'
+            if isinstance(n, ast.Attribute) and isinstance(n.ctx, ast.Store) and id(n) not in own and n.attr not in attrs:
+                reason = f'Sınıf dışında `{n.attr}` alanı atanıyor; __slots__ ile bu alan eklenemez.'
+            if isinstance(n, ast.ClassDef) and any(_name(b, cls.name) for b in n.bases):
+                reason = 'Bu sınıftan türeyen başka bir sınıf var.'
+        f['attrs'] = attrs
+        if reason:
+            f['reason'] = reason
+            out.append(f)
+            continue
+        new = copy.deepcopy(tree)
+        ncls = next(n for n in new.body if isinstance(n, ast.ClassDef) and n.name == cls.name)
+        slot = ast.parse('__slots__ = (' + ''.join(repr(a) + ', ' for a in attrs) + ')').body[0]
+        ncls.body.insert(_doc_offset(ncls.body), slot)
+        out.append(_accept(f, new))
+    return out
+
+
+_NUMERIC_OPS = (ast.Add, ast.Sub, ast.Mult, ast.Div, ast.Pow, ast.FloorDiv, ast.Mod)
+
+
+def _numeric_expr(node, var):
+    if isinstance(node, ast.Name):
+        return node.id == var
+    if isinstance(node, ast.Constant):
+        return type(node.value) in (int, float)
+    if isinstance(node, ast.BinOp):
+        return isinstance(node.op, _NUMERIC_OPS) and _numeric_expr(node.left, var) and _numeric_expr(node.right, var)
+    if isinstance(node, ast.UnaryOp):
+        return isinstance(node.op, (ast.USub, ast.UAdd)) and _numeric_expr(node.operand, var)
+    return False
+
+
+def _vector_text(expr, var, arr):
+    e = copy.deepcopy(expr)
+    for n in ast.walk(e):
+        if isinstance(n, ast.Name) and n.id == var:
+            n.id = arr
+    return ast.unparse(e)
+
+
+def find_numpy(root, label=None):
+    """Advisory only: numeric loops that numpy could vectorise. Never transformed automatically."""
+    out = []
+    for n in ast.walk(root):
+        hint = None
+        if (isinstance(n, ast.For) and isinstance(n.target, ast.Name) and len(n.body) == 1 and not n.orelse
+                and isinstance(n.body[0], ast.AugAssign) and isinstance(n.body[0].op, (ast.Add, ast.Sub))
+                and isinstance(n.body[0].target, ast.Name) and _target_key(n.iter)):
+            body = n.body[0]
+            if _numeric_expr(body.value, n.target.id) and not _name(body.value, n.target.id):
+                src = _target_key(n.iter)
+                op = '+=' if isinstance(body.op, ast.Add) else '-='
+                hint = f'import numpy as np\narr = np.asarray({src})\n{body.target.id} {op} ({_vector_text(body.value, n.target.id, "arr")}).sum().item()'
+                name = src
+        elif (isinstance(n, ast.ListComp) and len(n.generators) == 1 and not n.generators[0].ifs
+              and isinstance(n.generators[0].target, ast.Name) and _target_key(n.generators[0].iter)
+              and _numeric_expr(n.elt, n.generators[0].target.id) and not _name(n.elt, n.generators[0].target.id)):
+            src = _target_key(n.generators[0].iter)
+            hint = f'import numpy as np\narr = np.asarray({src})\nsonuc = ({_vector_text(n.elt, n.generators[0].target.id, "arr")}).tolist()'
+            name = src
+        if hint:
+            out.append(_finding('numpy', name, [n], hint=hint, where=label,
+                                reason='numpy önerisi otomatik uygulanmaz: numpy sayı türleri (int64/float64), büyük tamsayılarda taşma ve kayan nokta toplama sırası Python sonucundan farklı olabilir. Büyük sayısal dizilerde dene ve sonucu kendin karşılaştır.'))
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Static mode: suggestions for real-world code that cannot be executed here
+# ---------------------------------------------------------------------------
+
+_BLOCKING = {'input': '`input()` kullanıcıdan girdi bekliyor',
+             'open': '`open()` dosya sistemine erişiyor',
+             'exit': '`exit()` programı sonlandırıyor', 'quit': '`quit()` programı sonlandırıyor'}
+
+
+def blocking_calls(tree):
+    found = []
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in _BLOCKING and _BLOCKING[n.func.id] not in found:
+            found.append(_BLOCKING[n.func.id])
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and _name(n.func.value, 'time') and n.func.attr == 'sleep':
+            found.append('`time.sleep()` bekleme yapıyor')
+    return found
+
+
+def _known_fast(tree):
+    """Targets assigned a set/dict somewhere; membership on them is already fast."""
+    fast = set()
+    for n in ast.walk(tree):
+        if isinstance(n, (ast.Assign, ast.AnnAssign)):
+            targets = n.targets if isinstance(n, ast.Assign) else [n.target]
+            v = n.value
+            is_fast = isinstance(v, (ast.Set, ast.Dict, ast.SetComp, ast.DictComp)) or (
+                isinstance(v, ast.Call) and isinstance(v.func, ast.Name) and v.func.id in ('set', 'frozenset', 'dict', 'Counter', 'defaultdict', 'range'))
+            for t in targets:
+                if _target_key(t) and is_fast:
+                    fast.add(_target_key(t))
+    return fast
+
+
+def _scopes(tree):
+    yield '<modül>', tree
+    for n in ast.walk(tree):
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            yield n.name, n
+
+
+def _own_nodes(scope):
+    """Nodes of this scope, excluding nested function bodies."""
+    stack = list(ast.iter_child_nodes(scope))
+    while stack:
+        n = stack.pop()
+        yield n
+        if not isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+            stack.extend(ast.iter_child_nodes(n))
+        elif isinstance(n, ast.ClassDef):
+            stack.extend(c for c in n.body if not isinstance(c, (ast.FunctionDef, ast.AsyncFunctionDef)))
+
+
+def static_scan(tree, src):
+    lines = src.splitlines()
+    fast = _known_fast(tree)
+    parents = _parents(tree)
+    found = {}
+
+    def add(kind, name, node, where, before, after):
+        key = (kind, name, where)
+        f = found.get(key)
+        if f is None:
+            f = found[key] = dict(kind=kind, name=name, where=where, lineNos=[], safe=False, static=True, inLoop=_in_loop(node, parents),
+                                  sourceParam=None, examples=[],
+                                  reason='Statik öneri: kod bu modda çalıştırılmadı, davranış ve hız ölçülmedi.')
+        if node.lineno not in f['lineNos']:
+            f['lineNos'].append(node.lineno)
+            if len(f['examples']) < 3:
+                f['examples'].append(dict(line=node.lineno, before=before, after=after))
+
+    for where, scope in _scopes(tree):
+        nodes = list(_own_nodes(scope))
+        strings = set()
+        for n in nodes:
+            if isinstance(n, ast.Assign) and isinstance(n.value, (ast.Constant, ast.JoinedStr)) and (
+                    isinstance(n.value, ast.JoinedStr) or isinstance(n.value.value, str)):
+                strings |= {t.id for t in n.targets if isinstance(t, ast.Name)}
+        for n in nodes:
+            line = lines[n.lineno - 1].strip() if getattr(n, 'lineno', None) and n.lineno <= len(lines) else ''
+            loop = _in_loop(n, parents)
+            if isinstance(n, ast.Compare) and loop:
+                for op, rhs in zip(n.ops, n.comparators):
+                    key = _target_key(rhs)
+                    if isinstance(op, (ast.In, ast.NotIn)) and key and key not in fast:
+                        add('membership', key, n, where, line, f'{_fresh(tree, "kume")} = set({key})  # döngüden önce bir kez\n... x in {_fresh(tree, "kume")} ...')
+            if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute):
+                recv = _target_key(n.func.value)
+                if not recv:
+                    continue
+                if n.func.attr == 'pop' and len(n.args) == 1 and isinstance(n.args[0], ast.Constant) and n.args[0].value == 0 and type(n.args[0].value) is int:
+                    add('pop0', recv, n, where, line, f'from collections import deque\n{recv} = deque({recv})  # bir kez\n... {recv}.popleft() ...')
+                elif n.func.attr == 'count' and len(n.args) == 1 and loop:
+                    add('count', recv, n, where, line, f'from collections import Counter\nsayac = Counter({recv})  # döngüden önce\n... sayac[{ast.unparse(n.args[0])}] ...')
+                elif n.func.attr == 'index' and len(n.args) == 1 and loop:
+                    add('index', recv, n, where, line, f'konum = {{}}\nfor i, v in enumerate({recv}):\n    konum.setdefault(v, i)\n... konum[{ast.unparse(n.args[0])}] ...')
+            if isinstance(n, ast.AugAssign) and isinstance(n.op, ast.Add) and isinstance(n.target, ast.Name) and n.target.id in strings and loop:
+                add('strjoin', n.target.id, n, where, line, f'parcalar = []\n... parcalar.append(...) ...\n{n.target.id} = "".join(parcalar)')
+        for seq in _stmt_lists(scope):
+            for i in range(len(seq) - 1):
+                a, b = seq[i], seq[i + 1]
+                if isinstance(a, ast.Expr) and isinstance(b, ast.Expr):
+                    r1, r2 = _target_key(_method_call(a.value, 'append', 1)), _target_key(_method_call(b.value, 'sort', 0))
+                    if r1 and r1 == r2:
+                        add('insort', r1, a, where, lines[a.lineno - 1].strip() + ' / ' + lines[b.lineno - 1].strip(),
+                            f'import bisect\nbisect.insort({r1}, {ast.unparse(a.value.args[0])})')
+                if isinstance(a, ast.Assign) and len(a.targets) == 1 and isinstance(a.value, ast.Call) and _name(a.value.func, 'min') and len(a.value.args) == 1 and isinstance(b, ast.Expr):
+                    src_key = _target_key(a.value.args[0])
+                    if src_key and _target_key(_method_call(b.value, 'remove', 1)) == src_key:
+                        add('heap', src_key, a, where, lines[a.lineno - 1].strip() + ' / ' + lines[b.lineno - 1].strip(),
+                            f'import heapq\nheapq.heapify({src_key})  # bir kez\n{ast.unparse(a.targets[0])} = heapq.heappop({src_key})')
+        if scope is not tree:
+            for f in find_numpy(scope, where):
+                f.update(static=True, examples=[dict(line=f['lineNos'][0], before=lines[f['lineNos'][0] - 1].strip(), after=f['hint'])])
+                found[('numpy', f['name'], where, f['lineNos'][0])] = f
+    out = list(found.values())
+    for f in out:
+        f['lineNos'].sort()
+    out.sort(key=lambda f: f['lineNos'][0])
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Entry point
+# ---------------------------------------------------------------------------
+
+def analyze(src):
+    if not src.strip():
+        raise UserError('Kod alanı boş. Bir fonksiyon yapıştır veya hazır örneklerden birini seç.')
+    try:
+        tree = ast.parse(src)
+    except SyntaxError as e:
+        raise syntax_error(e, src)
+    norm = ast.unparse(tree)
+    reasons = []
+    has_top_fn = any(isinstance(n, ast.FunctionDef) for n in tree.body)
+    if not has_top_fn:
+        if any(isinstance(n, ast.ClassDef) for n in tree.body):
+            reasons.append('kodda doğrudan çağrılabilecek bir fonksiyon yok, yalnızca sınıf metotları var')
+        else:
+            reasons.append('kodda fonksiyon tanımı yok')
+    if any(not isinstance(n, (ast.FunctionDef, ast.ClassDef, ast.Import, ast.ImportFrom)) and not _is_docstring(n) for n in tree.body):
+        reasons.append('dosyada doğrudan çalışan komutlar var (ör. if __name__ == "__main__")')
+    reasons += blocking_calls(tree)
+    if not reasons:
+        try:
+            tree, fn, params = parse_source(src)
+        except ValueError as e:
+            reasons.append(str(e).rstrip('.'))
+    mode_reason = None
+    if reasons:
+        text = '; '.join(reasons)
+        mode_reason = 'Bu kod tek bir fonksiyon olarak çalıştırılamıyor: ' + text + '. Bu yüzden statik analiz yapıldı.'
+    if mode_reason is not None:
+        classes = sum(isinstance(n, ast.ClassDef) for n in ast.walk(tree))
+        funcs = sum(isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) for n in ast.walk(tree))
+        findings = static_scan(tree, src)
+        for i, f in enumerate(findings):
+            f['id'] = 'f' + str(i)
+        return dict(mode='static', modeReason=mode_reason, normSrc=norm,
+                    P=dict(fname=None, params=[], lines=src.splitlines(), classes=classes, functions=funcs),
+                    findings=findings)
+    findings = _classic(src, tree, fn, params)
+    for finder in (find_index, find_insort, find_heap, find_slots):
+        findings += finder(tree, fn, params)
+    findings += find_numpy(fn, fn.name)
+    for i, f in enumerate(findings):
+        f['id'] = 'f' + str(i)
+    return dict(mode='run', modeReason=None, normSrc=norm,
+                P=dict(fname=fn.name, params=params, lines=src.splitlines()), findings=findings)
 
 
 def _load(src, fname, prepared=None):
@@ -183,7 +796,23 @@ def _load(src, fname, prepared=None):
     return ns[fname]
 
 
+def _user_object(x):
+    return getattr(type(x), '__module__', None) == '__structscope__' and not isinstance(x, type)
+
+
+def _fields(x):
+    out = dict(getattr(x, '__dict__', {}))
+    for klass in type(x).__mro__:
+        for name in getattr(klass, '__slots__', ()):
+            if hasattr(x, name):
+                out[name] = getattr(x, name)
+    return out
+
+
 def _same(a, b):
+    if _user_object(a) and _user_object(b):
+        # Each run defines its own class object; compare by class name and field values.
+        return type(a).__qualname__ == type(b).__qualname__ and _same(_fields(a), _fields(b))
     if type(a) is not type(b):
         return False
     if isinstance(a, dict):
@@ -374,6 +1003,15 @@ def validate_custom(raw, k):
 
 
 def dispatch(raw):
+    try:
+        return _dispatch(raw)
+    except UserError as e:
+        return result({'__error__': e.as_dict()})
+    except ValueError as e:
+        return result({'__error__': UserError(str(e)).as_dict()})
+
+
+def _dispatch(raw):
     m = json.loads(raw)
     op = m['op']
     if op == 'analyze':

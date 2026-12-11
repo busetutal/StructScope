@@ -7,20 +7,53 @@ let S = null, busy = false;
 function setStatus(s) { $('status').textContent=s; }
 function setBusy(value) {
   busy=value;
-  document.querySelectorAll('#code,#input,#scenario,#queries,#maxn,#run,.chip').forEach(el=>el.disabled=value);
+  document.querySelectorAll('#code,#input,#scenario,#queries,#maxn,#run,#lang,.chip').forEach(el=>el.disabled=value);
   $('cancel').hidden=!value; $('barwrap').hidden=!value;
   if(!value&&$('queries').value==='custom') {$('scenario').disabled=true;$('maxn').disabled=true;}
 }
 function codeBlock(src) {
   return '<pre class="code">'+src.split('\n').map((l,i)=>`<span class="ln" data-line="${i+1}"><b class="number">${i+1}</b>${esc(l)||' '}</span>`).join('')+'</pre>';
 }
+// Escapes text and turns `backticks` into <code>.
+const richText = s => esc(s).replace(/`([^`]+)`/g,'<code>$1</code>');
+function diffBlock(a,b) {
+  return '<pre class="code diff">'+lineDiff(a,b).map(d=>`<span class="ln ${d.type}"><b class="number">${d.type==='add'?'+':d.type==='del'?'−':' '}</b>${esc(d.text)||' '}</span>`).join('')+'</pre>';
+}
+function staticExamples(f) {
+  return (f.examples||[]).map(x=>`<div class="suggest"><p class="mut">Satır ${x.line}${f.where&&f.where!=='<modül>'?' · '+esc(f.where):''}</p><pre class="code diff"><span class="ln del"><b class="number">−</b>${esc(x.before)}</span>${x.after.split('\n').map(l=>`<span class="ln add"><b class="number">+</b>${esc(l)||' '}</span>`).join('')}</pre></div>`).join('');
+}
+function cardBody(f) {
+  const M=META[f.kind];
+  if(f.safe) return `<div class="cols"><div><p class="ctitle o">Orijinal</p>${codeBlock(S.src)}</div><div><p class="ctitle a">Alternatif aday</p>${codeBlock(f.altSrc)}</div></div>
+    <details class="diffbox"><summary>Önce / sonra farkı · koduna uygulanmadı</summary><p class="mut">Fark, biçimi normalize edilmiş kod üzerinden gösterilir (yorumlar ve boşluklar karşılaştırılmaz). Değişikliği kendin uygulamak istersen alternatifi kopyalayabilirsin.</p>${diffBlock(S.A.normSrc,f.altSrc)}<button class="ghost copy-alt" data-f="${f.id}">Alternatif kodu kopyala</button> <span class="mut copied"></span></details>`;
+  if(f.static) return `<p class="ctitle a">Önerilen değişiklik · çalıştırılmadı</p>${staticExamples(f)}`;
+  if(f.hint) return `<div class="msg">${esc(f.reason)}</div><p class="ctitle a">Öneri · otomatik uygulanmadı ve doğrulanmadı</p>${codeBlock(f.hint)}`;
+  return `<div class="cols"><div><p class="ctitle o">Orijinal</p>${codeBlock(S.src)}</div><div><p class="ctitle a">Otomatik dönüşüm yapılmadı</p><div class="msg">${esc(f.reason)}</div></div></div>`;
+}
 function renderCards() {
-  $('out').innerHTML=S.A.findings.map(f=>{
+  const A=S.A;
+  let head='';
+  if(A.mode==='static') {
+    head=`<section class="card static-banner"><h2>Statik analiz modu</h2><p>${richText(A.modeReason)}</p><p class="mut">Kod çalıştırılmadı; ${A.P.functions} fonksiyon/metot ve ${A.P.classes} sınıf okunarak yavaş veri yapısı kalıpları arandı. Hız ölçümü, davranış testi ve satır izi için tek bir fonksiyonu (1–3 parametreli, input() kullanmayan) ayrıca yapıştırabilirsin.</p>${A.findings.length?'':'<div class="msg">Belirgin bir veri yapısı sorunu bulunamadı. Aranan kalıplar: döngüde liste üyeliği, pop(0), count/index, ekle-sırala, min+remove, döngüde metin birleştirme ve sayısal döngüler. Bu, kodun en iyi hâlinde olduğu anlamına gelmez.</div>'}</section>`;
+  }
+  $('out').innerHTML=head+A.findings.map(f=>{
     const M=META[f.kind];
     return `<section class="card" id="card-${f.id}"><div class="section-head"><h2>${esc(M.title)} <span class="mut">→ ${M.altName}</span></h2><span class="tag">satır ${f.lineNos.join(', ')}</span></div>
-      <p class="mut">${esc(M.cx.join(' → '))}</p><div class="cols"><div><p class="ctitle o">Orijinal</p>${codeBlock(S.src)}</div><div><p class="ctitle a">${f.safe?'Alternatif aday':'Otomatik dönüşüm yapılmadı'}</p>${f.safe?codeBlock(f.altSrc):`<div class="msg">${esc(f.reason)}</div>`}</div></div>
-      <p>${esc(M.why)}</p><details><summary>Varsayımlar ve kontrol listesi</summary><ul>${M.caveats.map(c=>'<li>'+esc(c)+'</li>').join('')}</ul></details><div id="res-${f.id}"></div><div id="anim-${f.id}"></div></section>`;
+      <p class="mut">${esc(M.cx.join(' → '))}${f.static?' · <span class="badge warn">statik öneri</span>':''}</p>
+      <div class="why"><b>Neden?</b> ${richText(explain(f))}</div>
+      ${cardBody(f)}
+      <details><summary>Genel bilgi, varsayımlar ve kontrol listesi</summary><p>${esc(M.why)}</p><ul>${M.caveats.map(c=>'<li>'+esc(c)+'</li>').join('')}</ul></details><div id="res-${f.id}"></div><div id="anim-${f.id}"></div></section>`;
   }).join('');
+  $('out').querySelectorAll('.copy-alt').forEach(b=>b.onclick=async()=>{
+    const f=A.findings.find(x=>x.id===b.dataset.f);
+    try{await navigator.clipboard.writeText(f.altSrc);b.nextElementSibling.textContent='Kopyalandı.';}catch{b.nextElementSibling.textContent='Kopyalanamadı; kodu yukarıdan seçebilirsin.';}
+  });
+}
+function growthHTML(O,run) {
+  if(S.queries==='custom') return '';
+  const g1=estimateGrowth(O.pts), g2=estimateGrowth(run.pts);
+  const part=(name,g)=>g?`${name} ≈ <b>${esc(g.label)}</b> <span class="mut">(eğim ${g.slope.toFixed(2)}${g.reliable?'':', uyum zayıf'})</span>`:`${name}: <span class="mut">belirlenemedi (süreler saat çözünürlüğüne yakın veya yeterli boyut yok)</span>`;
+  return `<p class="growth">Ölçümden büyüme tahmini: ${part('orijinal',g1)} · ${part('alternatif',g2)}</p><p class="mut">Tahmin, farklı n değerlerindeki medyan sürelerin log–log eğimidir; bütün fonksiyonu kapsar ve ölçülen aralık için geçerlidir. Teorik karmaşıklık kanıtı değildir.</p>`;
 }
 function verificationHTML(v) {
   if (!v) return '';
@@ -47,6 +80,7 @@ function renderResult(f) {
       }
       h+=`<div class="legend"><span><i style="background:var(--orig)"></i>Orijinal</span><span><i style="background:var(--alt)"></i>Alternatif</span><label><input type="checkbox" class="logbox" ${S.log?'checked':''}> log eksen</label></div>`;
       h+=chartSVG([{name:'Orijinal',color:'var(--orig)',pts:O.pts},{name:'Alternatif',color:'var(--alt)',pts:run.pts}],{log:S.log});
+      h+=growthHTML(O,run);
       h+='<p class="mut">Çizgi: medyan · dikey aralık: en düşük–en yüksek. Süre oranı yalnızca ortak boyutlardan hesaplanır.</p>';
       h+='<div class="table-wrap"><table><thead><tr><th>n / varyant</th><th>Medyan</th><th>Min–maks</th><th>Hazırlık</th><th>Gövde</th><th>Tekrar</th></tr></thead><tbody>';
       for(const n of [...new Set([...O.pts,...run.pts].map(p=>p.n))]) {
@@ -74,6 +108,12 @@ async function run() {
     await Engine.ensure(setStatus);
     const src=$('code').value;
     const A=await Engine.call({op:'analyze',src});
+    if(A.mode==='static') {
+      S={src,A,custom:null,queries:'static',scenarios:[],sizes:[],res:{},originals:{},log:false,complete:true,date:new Date().toISOString(),environment:await Engine.call({op:'meta'})};
+      A.findings.forEach(f=>S.res[f.id]={runs:{}}); renderCards(); renderReport();
+      setStatus(A.findings.length?`Statik analiz tamamlandı: ${A.findings.length} öneri.`:'Statik analiz tamamlandı.');
+      return;
+    }
     const custom=parseInput($('input').value,A.P.params.length);
     if(!A.findings.length) { $('out').innerHTML='<div class="card">Desteklenen bir kullanım bulunamadı. Bu sonuç kodun zaten en iyi olduğu anlamına gelmez.</div>'; setStatus('Analiz tamamlandı.'); return; }
     const queries=$('queries').value;
@@ -132,21 +172,35 @@ async function run() {
     }
     S.complete=true; renderReport();setStatus('Tamamlandı. Sonuçları senaryoların ve testlerin kapsamıyla birlikte değerlendir.');
   } catch(e) {
-    $('out').insertAdjacentHTML('afterbegin',`<div class="msg err">${esc(e.message||e)}</div>`);
+    $('out').insertAdjacentHTML('afterbegin',errorHTML(e));
+    if(e.line) selectLine($('code'),e.line);
     setStatus('İşlem tamamlanamadı.');
     if(S) renderReport();
   } finally {setBusy(false);}
 }
 
+function errorHTML(e) {
+  let h=`<div class="msg err"><b>${esc(e.message||e)}</b>`;
+  if(e.line&&e.text!=null) h+=`<pre class="code errline"><span class="ln"><b class="number">${e.line}</b>${esc(e.text)||' '}</span></pre>`;
+  if(e.hint) h+=`<p>${esc(e.hint)}</p>`;
+  return h+'</div>';
+}
+function selectLine(ta,line) {
+  const lines=ta.value.split('\n'); let start=0;
+  for(let i=0;i<line-1&&i<lines.length;i++) start+=lines[i].length+1;
+  try{ta.focus();ta.setSelectionRange(start,start+(lines[line-1]||'').length);}catch{}
+}
 function reportData() {
-  return {app:'StructScope',version:'2.0.0',completed:S.complete,createdAt:S.date,
+  return {app:'StructScope',version:'2.1.0',completed:S.complete,createdAt:S.date,
     environment:S.environment,method:{estimator:'median',repeats:5,warmups:1,inputCopyExcluded:true,preparationIncluded:true,timeoutSeconds:25,seedRule:'n * 7 + 1',verification:'return + arguments after call + stdout + exceptions',limits:'Evidence on tested inputs, not a proof; WebAssembly runtime.'},
     code:S.src,input:S.custom,queries:S.queries,scenarios:S.scenarios,sizes:S.sizes,analysis:S.A,originals:S.originals,results:S.res};
 }
 function reportText() {
   const lines=['StructScope v2 — Deney raporu',S.date,`Durum: ${S.complete?'Tamamlandı':'Kısmi / durduruldu'}`,`Python: ${S.environment.python}`,`İş yükü: ${S.queries}`,`Girdi: ${JSON.stringify(S.custom)}`,''];
+  if(S.A.mode==='static') lines.push('Statik analiz modu: '+S.A.modeReason,'');
   for(const f of S.A.findings) {
-    lines.push(`${META[f.kind].title} → ${META[f.kind].altName}`);
+    lines.push(`${META[f.kind].title} → ${META[f.kind].altName} (satır ${f.lineNos.join(', ')})`);
+    lines.push('Neden: '+explain(f).replace(/`/g,''));
     if(!f.safe) {lines.push('Ölçülmedi: '+f.reason,'');continue;}
     for(const [key,r] of Object.entries(S.res[f.id].runs)) {
       lines.push(`${SCENARIOS[key]||'Özel'}: doğrulama=${r.verify.status}; test=${r.verify.tested}`);

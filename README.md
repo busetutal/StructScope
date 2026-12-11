@@ -15,20 +15,42 @@ StructScope, bir Python fonksiyonundaki veri yapısı tercihlerini AST ile incel
 | `x in liste` (döngü içinde üyelik) | `set` | O(n) → ortalama O(1) / arama |
 | `liste.pop(0)` (kuyruk başı) | `collections.deque` | O(n) → O(1) / çıkarma |
 | Tekrarlanan `liste.count(x)` | `collections.Counter` | O(n × k) → O(n + k) |
+| Döngüde `liste.index(x)` | değer → konum `dict` | O(n) → ortalama O(1) / arama |
+| `liste.append(x)` + `liste.sort()` | `bisect.insort` | O(n log n) → O(n) / ekleme |
+| `m = min(liste)` + `liste.remove(m)` | `heapq` | O(n) → O(log n) / çıkarma |
+| Çok sayıda küçük nesne | `__slots__` | nesne başına daha az bellek |
+| Sayısal döngü | `numpy` (yalnızca öneri) | vektörel işlem |
+| Döngüde `metin += ...` | `"".join(...)` (statik öneri) | daha az kopyalama |
+
+**İki çalışma modu var:**
+
+- **Ölçüm modu:** Tek bir fonksiyon (1–3 parametre) yapıştırıldığında StructScope alternatifi üretir, test eder ve ölçer.
+- **Statik mod:** Sınıflar, `input()` kullanan programlar, birden çok fonksiyon veya dosyada doğrudan çalışan komutlar içeren gerçek kodlar çalıştırılmaz. Bunun yerine bütün fonksiyon ve metotlarda yukarıdaki kalıplar aranır ve her biri için satır, gerekçe ve önerilen değişiklik gösterilir.
+
+Söz dizimi hatalarında ham Python hatası yerine satır numaralı Türkçe bir mesaj gösterilir. Kod yarıda kesilmiş görünüyorsa bu da ayrıca belirtilir.
 
 Her öneri için:
 
 1. **Dönüşüm** metin değiştirmeyle değil, Python `ast` düğümleri üzerinden yapılır.
 2. **Doğrulama:** dönüş değeri, parametrelerin çağrı sonrası durumu, stdout ve hata davranışı; kullanıcı girdisi, 6 uç durum ve 8 sabit tohumlu örnekte karşılaştırılır. Fark varsa karşı örnek gösterilir ve hız önerisi reddedilir.
 3. **Ölçüm:** bir ısınma + beş tekrar, medyan ve min–maks aralığı, beş farklı veri dağılımı, ek bellek (tracemalloc).
-4. **Açıklama:** gerçek Python satır izi; iki sürüm yan yana, adım adım oynatılır.
-5. **Dışa aktarma:** JSON, CSV, bağımsız HTML rapor ve kopyalanabilir özet.
+4. **Açıklama:** koda özel "Neden?" metni (hangi değişken, hangi satır, neden yavaş), önce/sonra kod farkı (koda uygulanmaz) ve gerçek Python satır izi.
+5. **Büyüme tahmini:** farklı boyutlardaki ölçümlerin log–log eğiminden ampirik Big-O tahmini (ör. "orijinal ≈ O(n²), eğim 1.94").
+6. **Dışa aktarma:** JSON, CSV, bağımsız HTML rapor ve kopyalanabilir özet.
 
 ## Ekran görüntüleri
 
 **Ölçüm sonucu.** Döngü içindeki liste üyeliği `set` ile değiştirildiğinde, 15 testte davranış eşleşti ve n = 3.000'de medyan süre yaklaşık 300 kat düştü (Pyodide, tek bir ölçüm; sonuç cihaza göre değişir).
 
 ![Üyelik arama sonucu: orijinal ve alternatif kod, doğrulama rozeti, süre grafiği ve ölçüm tablosu](docs/img/sonuc.png)
+
+**Statik mod.** `input()` kullanan, sınıflardan oluşan bir program çalıştırılmadan incelenir.
+
+![Statik analiz modu: neden çalıştırılmadığı, bulunan pop(0) kalıbı ve önerilen deque değişikliği](docs/img/statik-mod.png)
+
+**Anlaşılır hata mesajı.**
+
+![Satır 3: Metin kapatılmamış; kod yarıda kesilmiş olabilir uyarısı](docs/img/hata-mesaji.png)
 
 **Davranış farkını yakalama.** `data.pop(0)` çağıranın listesini boşaltırken `deque(data)` bir kopya üzerinde çalışır. StructScope bu farkı karşı örnekle gösterir ve hız önerisi vermez.
 
@@ -50,7 +72,8 @@ Her öneri için:
 flowchart LR
     subgraph Tarayici["Tarayıcı · ana iş parçacığı"]
         UI["index.html + css/"]
-        APP["js/app.js<br/>başlatma, örnekler"]
+        APP["js/app.js<br/>başlatma, dil seçimi"]
+        LANG["js/languages.js<br/>dil kaydı"]
         UIJS["js/ui.js<br/>deney akışı, sonuçlar, dışa aktarma"]
         LOGIC["js/logic.js<br/>açıklamalar, özet, girdi doğrulama"]
         CHART["js/chart.js<br/>SVG grafik"]
@@ -62,6 +85,7 @@ flowchart LR
         CORE["python/core.py<br/>analyze · verify · bench<br/>memory · trace"]
     end
     UI --> APP --> UIJS
+    APP --> LANG
     UIJS --> LOGIC
     UIJS --> CHART
     UIJS --> ANIM
@@ -99,8 +123,7 @@ Kullanıcı kodu ana iş parçacığında hiç çalışmaz. Her Worker isteği 2
 
 ## Yol haritası
 
-- **Daha fazla veri yapısı:** dict, heap, bisect, `__slots__` ve benzerleri.
-- **Her dilde destek:** Python'un yanında JavaScript, Java, C# ve diğer dillerdeki veri yapısı tercihlerini de inceleyebilmek. Şu an yalnızca Python destekleniyor.
+- **Her dilde destek:** Python'un yanında JavaScript, TypeScript, Java, C#, C++ ve Go. Mimari hazır: her dil aynı JSON protokolünü konuşan bir çekirdek ve bir çalışma ortamı ekler; ikinci dil eklendiğinde dil seçici kendiliğinden görünür. Ayrıntılar: [docs/MIMARI.md](docs/MIMARI.md). Şu an yalnızca Python destekleniyor.
 - Ayrıntılı teknik adımlar aşağıdaki **Sonraki ürün adımları** bölümünde.
 
 ## Teknoloji
@@ -156,7 +179,10 @@ Depo GitHub'a yüklendikten sonra **Settings → Pages → Build and deployment 
 - 0,5 saniyeyi aşan ısınmada o nokta tek örnekle gösterilir, varyantın daha büyük boyutları atlanır. Her Worker isteği 25 saniyede durdurulur. Motor yüklemesi için 90 saniye tanınır.
 - Bellek yalnızca Python'un izleyebildiği ek tahsislerdir; WebAssembly heap veya tarayıcının toplam belleği değildir. Desteklenmiyorsa açıkça "ölçülemedi" yazılır.
 - Animasyon gerçek satır izidir; paneller olay sırasına göre ilerler, anlamsal adımlar eşleştirilmez. Satır/olay sayısı işlem sayısı veya CPU maliyeti değildir.
-- Üç dönüşüm ailesi ve ilk üst seviye fonksiyon desteklenir. Üst seviyede import ve fonksiyon tanımları kullanılabilir. Asenkron fonksiyon, generator, sınıf ve karmaşık dinamik davranışlar kapsam dışıdır.
+- Ölçüm modunda ilk üst seviye fonksiyon çalıştırılır. Üst seviyede import, sınıf ve fonksiyon tanımları kullanılabilir. Asenkron fonksiyon, generator ve karmaşık dinamik davranışlar kapsam dışıdır.
+- Statik mod kodu çalıştırmaz; öneriler kalıp eşleştirmeye dayanır ve test edilmemiştir. Bir değişkenin liste mi küme mi olduğu her zaman bilinemez; `set()`/`dict()` ile tanımlanan hedefler atlanır.
+- numpy önerileri otomatik uygulanmaz ve ölçülmez: numpy türleri, taşma ve kayan nokta toplama sırası sonucu değiştirebilir.
+- Büyüme tahmini yalnızca saat çözünürlüğünün belirgin üstündeki (≥ 0,5 ms) en az üç ölçüm noktasından ve en az 4 katlık n aralığından hesaplanır; aksi hâlde "belirlenemedi" yazılır.
 - Worker iptal edilebilir bir çalıştırma ortamıdır, güvenlik sandbox'ı değildir. Uygulamanın kod analizi için backend'i yoktur; Pyodide CDN'den gelir. Kullanıcı kodu kendi başına ağ veya tarayıcı yetenekleri kullanabilir; güvenilmeyen kod çalıştırmayın.
 - Raporlar kodu ve test girdilerini içerir. Kod otomatik olarak kaydedilmez veya paylaşılmaz.
 
@@ -177,7 +203,10 @@ Python testleri analiz/doğrulama/ölçüm motorunu yerel CPython'da kontrol ede
 - `js/ui.js`: deney akışı, sonuçlar ve dışa aktarma.
 - `js/anim.js`: gerçek satır izinin etkileşimli oynatıcısı.
 - `js/chart.js`: SVG grafikleri ve min–maks aralıkları.
-- `js/logic.js`: açıklamalar, senaryo adları ve saf yardımcılar.
+- `js/logic.js`: açıklamalar, "Neden?" metinleri, büyüme tahmini, satır farkı ve saf yardımcılar.
+- `js/languages.js`: dil kaydı; yeni bir dil buraya eklenir.
+- `docs/MIMARI.md`: dil bağımsız protokol ve yeni dil ekleme adımları.
+- `tests/fixtures/`: gerçek hayattan etkileşimli program örneği (statik mod testi).
 - `serve.py`, `Baslat.cmd`: yerel başlatma.
 - `docs/img/`: README ekran görüntüleri ve demo GIF'i.
 - `.github/workflows/pages.yml`: GitHub Pages yayını.

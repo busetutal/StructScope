@@ -1,13 +1,16 @@
 // Süre grafiği (SVG).
 
 function chartSVG(series, opts){
-  const W = 640, H = 290, L = 54, R = 14, T = 14, B = 38;
+  const W = 640, H = 290, R = 14, T = 14, B = 38;
   const all = series.flatMap(s => s.pts);
   if(!all.length) return '';
   const lg = !!opts.log;
   const xs = all.map(p => p.n), ys = all.flatMap(p => [(p.best ?? p.t) * 1000, (p.maximum ?? p.t) * 1000]);
   const xmin = Math.min(...xs), xmax = Math.max(...xs);
   const ymax = Math.max(...ys) * 1.05, ymin = Math.max(Math.min(...ys), 1e-3);
+  // Left margin grows with the longest y label so values such as "140.39 ms" are not clipped.
+  const yLabels = lg ? [ymin, ymax] : [0, ymax / 4, ymax / 2, ymax * 3 / 4, ymax];
+  const L = Math.max(54, 12 + 6.4 * Math.max(...yLabels.map(v => fmtT(v / 1000).length)));
   const lx = v => Math.log10(v);
   const fx = n => L + (lg ? (lx(n) - lx(xmin)) / ((lx(xmax) - lx(xmin)) || 1) : (n - xmin) / ((xmax - xmin) || 1)) * (W - L - R);
   const fy = v => T + (1 - (lg ? (lx(Math.max(v, ymin)) - lx(ymin)) / ((lx(ymax) - lx(ymin)) || 1) : v / ymax)) * (H - T - B);
