@@ -2,7 +2,7 @@
 
 **Doğru veri yapısı. Ölçülmüş bir karar.**
 
-StructScope, bir Python fonksiyonundaki veri yapısı tercihlerini AST ile inceleyen, daha hızlı bir alternatif öneren ve bu öneriyi **önce davranış testleriyle doğrulayıp sonra gerçekten ölçen** bir tarayıcı uygulamasıdır. Python, Pyodide ile tarayıcının içinde çalışır; sunucu ya da kurulum gerekmez.
+StructScope, bir Python fonksiyonundaki veri yapısı tercihlerini AST ile inceleyen, daha hızlı bir alternatif öneren ve bu öneriyi **önce davranış testleriyle doğrulayıp sonra gerçekten ölçen** bir tarayıcı uygulamasıdır. Python, Pyodide ile tarayıcının içinde çalışır; sunucu ya da kurulum gerekmez. **JavaScript** kodu da (şimdilik statik olarak) incelenir.
 
 > **Canlı demo:** [busetutal.github.io/StructScope](https://busetutal.github.io/StructScope/) · İlk açılışta Python motoru (Pyodide) indirildiği için birkaç saniye sürebilir.
 
@@ -49,8 +49,24 @@ Her öneri için:
 11. **Dışa aktarma:** JSON, CSV, bağımsız HTML rapor ve kopyalanabilir özet.
 12. **Algoritma kalıbı önerileri:** veri yapısının ötesinde, yaklaşımın kendisi yavaşsa (iç içe döngüyle çift arama, döngüde sıralama, döngüde tekrar hesaplanan min/max/sum) gerçek değişken adlarıyla yazılmış tek geçişli bir taslak önerilir. Bunlar davranışı değiştirebileceği için otomatik uygulanmaz ve "algoritma önerisi" olarak işaretlenir.
 13. **Geliştirici araçları:** komut satırı tarayıcısı, PR'da satır içi uyarı yazan GitHub Action ve VS Code eklentisi (aşağıda).
+14. **Problem seti:** mülakat tarzı 8 problem (tekrar kontrolü, kayıp sayı, kesişim, çoğunluk elemanı, kayan pencere, akan medyan, halat birleştirme, hedef toplamlı çift). Her biri çalışan ama yavaş bir ilk çözümle gelir; StructScope darboğazı bulur, hızlı sürümün aynı sonucu verdiğini test eder ve farkı ölçer (ör. halat probleminde `heapq` ile n = 3.000'de ~80 kat).
+15. **Öğrenme modu:** 10 soruluk, her cevaptan sonra nedenini açıklayan test. Yanlış cevaplanan sorular tekrar edilebilir; en iyi skor yalnızca tarayıcıda tutulur.
+16. **JavaScript desteği:** dil seçicide JavaScript seçildiğinde kod Acorn ile ayrıştırılır (çalıştırılmaz). `find`/`filter` ile döngüde anahtar arama (→ `Map`), `includes`/`indexOf` (→ `Set`), `filter(...).length` ile sayım, `shift`/`unshift`, döngüde ve `reduce` içinde spread/concat ile kopyalama, iç içe döngüde çift arama, döngüde sıralama ve `Math.max(...dizi)` yakalanır. Paylaşım bağlantısı dili de taşır.
+17. **Topluluk donanım karşılaştırması:** herkesin tarayıcısında aynı altı sabit Python testi çalışır ve referans makineye göre bir puan hesaplanır. Sonuç, kişi isterse önceden doldurulmuş bir GitHub kaydıyla (issue) paylaşılır; sayfa bu herkese açık kayıtları GitHub API'den okuyup sıralama gösterir. Sunucu yoktur, puan sayfada süreleri kullanarak yeniden hesaplanır ve geçersiz kayıtlar elenir.
 
 ## Ekran görüntüleri
+
+**Problem seti.** Mülakat tarzı problemler; her biri yavaş bir ilk çözümle gelir, StructScope hızlısını bulup doğrular.
+
+![Problem seti: zorluk etiketli 8 problem kartı ve seçili problemin açıklaması](docs/img/problem-seti.png)
+
+**Öğrenme modu.** Her cevaptan sonra doğru seçeneğin nedeni açıklanır.
+
+![Öğrenme modu: darboğaz satırını soran soru, işaretlenmiş cevap ve açıklama](docs/img/ogrenme-modu.png)
+
+**JavaScript.** API cevaplarını birleştirirken döngüde `find` kullanmak, gerçek projelerdeki en yaygın yavaşlıklardan biridir.
+
+![JavaScript statik analizi: find ile döngüde arama ve Map ile tek geçişli öneri](docs/img/javascript.png)
 
 **Örnek galerisi.** Her kalıp için açıklamalı, tek tıkla yüklenen örnekler.
 
@@ -226,7 +242,7 @@ Kullanıcı kodu ana iş parçacığında hiç çalışmaz. Her Worker isteği 2
 
 ## Yol haritası
 
-- **Her dilde destek:** Python'un yanında JavaScript, TypeScript, Java, C#, C++ ve Go. Mimari hazır: her dil aynı JSON protokolünü konuşan bir çekirdek ve bir çalışma ortamı ekler; ikinci dil eklendiğinde dil seçici kendiliğinden görünür. Ayrıntılar: [docs/MIMARI.md](docs/MIMARI.md). Şu an yalnızca Python destekleniyor.
+- **Her dilde destek:** Python'un yanında JavaScript, TypeScript, Java, C#, C++ ve Go. Mimari hazır: her dil aynı JSON protokolünü konuşan bir çekirdek ve bir çalışma ortamı ekler; ikinci dil eklendiğinde dil seçici kendiliğinden görünür. Ayrıntılar: [docs/MIMARI.md](docs/MIMARI.md). Şu an Python (ölçüm + statik) ve JavaScript (statik) hazır; JavaScript için ölçüm ve davranış testi sıradaki adım.
 - Ayrıntılı teknik adımlar aşağıdaki **Sonraki ürün adımları** bölümünde.
 
 ## Teknoloji
@@ -301,6 +317,7 @@ Depo GitHub'a yüklendikten sonra **Settings → Pages → Build and deployment 
 python -m unittest discover -s tests -v
 node tests/test_logic.js
 node tests/test_engine.js
+npm i --no-save --prefix .acorn acorn@8.14.0 && NODE_PATH=.acorn/node_modules node tests/test_js_core.js
 cd vscode-extension && npm test
 ```
 
@@ -315,6 +332,10 @@ Python testleri analiz/doğrulama/ölçüm motorunu yerel CPython'da kontrol ede
 - `js/chart.js`: SVG grafikleri ve min–maks aralıkları.
 - `js/logic.js`: açıklamalar, "Neden?" metinleri, büyüme tahmini, satır farkı ve saf yardımcılar.
 - `js/languages.js`: dil kaydı; yeni bir dil buraya eklenir.
+- `javascript/core.js`: JavaScript çekirdeği (Acorn ile statik analiz, Python çekirdeğiyle aynı JSON protokolü).
+- `js/examples_js.js`, `js/problems.js`: JavaScript örnekleri ve problem seti.
+- `js/quiz.js`: öğrenme modu soruları ve puanlama.
+- `js/hardware.js`, `.github/ISSUE_TEMPLATE/donanim.yml`: topluluk donanım karşılaştırması.
 - `docs/MIMARI.md`: dil bağımsız protokol ve yeni dil ekleme adımları.
 - `python/structscope_cli.py`: komut satırı tarayıcısı (metin, JSON, GitHub uyarıları, Markdown özet).
 - `action.yml`: GitHub Action tanımı.

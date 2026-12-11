@@ -215,6 +215,7 @@ function renderResult(f) {
 async function run() {
   if(busy) return;
   stopAnimation(); setBusy(true); $('out').innerHTML=''; $('bar').style.width='0%';
+  if(window.currentRuntime) Engine.use(window.currentRuntime);
   if(location.hash.startsWith('#r=')) history.replaceState(null,'',location.pathname+location.search);
   S=null;
   try {
@@ -318,7 +319,7 @@ function selectLine(ta,line) {
   try{ta.focus();ta.setSelectionRange(start,start+(lines[line-1]||'').length);}catch{}
 }
 function reportData() {
-  return {app:'StructScope',version:'2.4.0',completed:S.complete,createdAt:S.date,
+  return {app:'StructScope',version:'2.5.0',completed:S.complete,createdAt:S.date,
     environment:S.environment,method:{estimator:'median',repeats:5,warmups:1,inputCopyExcluded:true,preparationIncluded:true,timeoutSeconds:25,seedRule:'n * 7 + 1',verification:'return + arguments after call + stdout + exceptions',limits:'Evidence on tested inputs, not a proof; WebAssembly runtime.'},
     code:S.src,input:S.custom,queries:S.queries,scenarios:S.scenarios,sizes:S.sizes,analysis:S.A,originals:S.originals,results:S.res};
 }

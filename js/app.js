@@ -19,7 +19,7 @@
     pick(0);
   };
   const applyLanguage=()=>{
-    Engine.use(lang.runtime);
+    Engine.use(lang.runtime); window.currentRuntime=lang.runtime;
     $('codeLabel').textContent=`${lang.label} kodu`;
     $('code').setAttribute('aria-label',`${lang.label} kodu`);
     $('inputHint').innerHTML=lang.inputHint;

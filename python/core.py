@@ -12,7 +12,7 @@ import sys
 import time
 from collections import Counter, deque
 
-VERSION = '2.4.0'
+VERSION = '2.5.0'
 _sources = {}
 
 
@@ -1013,6 +1013,61 @@ def verify(src, alt, fname, cases):
                 note='Sonuç, girdi sonrası durum, hata ve stdout kontrol edildi. Test başarısı genel doğruluk kanıtı değildir.')
 
 
+# ---------------------------------------------------------------------------
+# Standard hardware benchmark (community comparison). Fixed sizes and seeds so that
+# results from different devices are comparable.
+# ---------------------------------------------------------------------------
+
+def hardware_bench(repeats=5):
+    rnd = random.Random(2026)
+    data = [rnd.randrange(10_000) for _ in range(2_000)]
+    queries = [rnd.randrange(10_000) for _ in range(2_000)]
+    big = [rnd.randrange(1_000_000) for _ in range(100_000)]
+
+    def list_member():
+        return sum(1 for q in queries if q in data)
+
+    def set_member():
+        s = set(data)
+        return sum(1 for q in queries if q in s)
+
+    def list_queue():
+        q = list(range(20_000))
+        while q:
+            q.pop(0)
+
+    def deque_queue():
+        q = deque(range(20_000))
+        while q:
+            q.popleft()
+
+    def sort_ints():
+        return sorted(big)
+
+    def dict_build():
+        return {x: i for i, x in enumerate(big)}
+
+    # (id, label, function, inner repetitions): fast tests repeat inside one timed sample so that
+    # every sample stays well above the browser timer step; the reported time is per call.
+    tests = [('list_member', 'Liste üyeliği (2.000 × 2.000)', list_member, 1),
+             ('set_member', 'set üyeliği (2.000 × 2.000)', set_member, 40),
+             ('list_queue', 'list.pop(0) kuyruğu (20.000)', list_queue, 1),
+             ('deque_queue', 'deque.popleft kuyruğu (20.000)', deque_queue, 8),
+             ('sort_ints', 'Sıralama (100.000 sayı)', sort_ints, 1),
+             ('dict_build', 'Sözlük kurma (100.000)', dict_build, 1)]
+    out = []
+    for tid, label, fn, inner in tests:
+        fn()  # warmup
+        times = []
+        for _ in range(repeats):
+            t0 = time.perf_counter()
+            for _ in range(inner):
+                fn()
+            times.append((time.perf_counter() - t0) / inner)
+        out.append(dict(id=tid, label=label, ms=round(statistics.median(times) * 1000, 3)))
+    return dict(version=VERSION, python=platform.python_version(), platform=sys.platform, repeats=repeats, tests=out)
+
+
 def make_args(n, k, seed, scenario='random', queries='many'):
     """queries: 'many' (all lists size n), 'one' (first list size 1) or an int (first list size)."""
     rnd = random.Random(seed)
@@ -1245,6 +1300,8 @@ def _dispatch(raw):
     op = m['op']
     if op == 'analyze':
         return result(analyze(m['src']))
+    if op == 'hwbench':
+        return result(hardware_bench())
     if op == 'meta':
         return result(dict(version=VERSION, python=platform.python_version(), platform=sys.platform, timer='perf_counter', estimator='median', seedRule='n * 7 + 1', repeats=5))
     if op == 'verify':

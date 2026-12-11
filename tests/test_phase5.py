@@ -65,3 +65,15 @@ class ProblemSet(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class HardwareBench(unittest.TestCase):
+    def test_fixed_tests_and_expected_gaps(self):
+        r = call(op='hwbench')
+        ids = [t['id'] for t in r['tests']]
+        self.assertEqual(ids, ['list_member', 'set_member', 'list_queue', 'deque_queue', 'sort_ints', 'dict_build'])
+        self.assertTrue(all(t['ms'] > 0 for t in r['tests']))
+        ms = {t['id']: t['ms'] for t in r['tests']}
+        # The data structure gap is much larger than any hardware difference.
+        self.assertGreater(ms['list_member'] / ms['set_member'], 20)
+        self.assertGreater(ms['list_queue'] / ms['deque_queue'], 10)
