@@ -1,0 +1,86 @@
+name: StructScope
+description: Python kodunda yavaş veri yapısı ve algoritma kalıplarını bulur; PR'da satır içi uyarı ve özet yazar. Kodu çalıştırmaz, değiştirmez.
+author: busetutal
+branding:
+  icon: activity
+  color: blue
+
+inputs:
+  paths:
+    description: Taranacak dosya veya klasörler (boşlukla ayrılmış). Boş bırakılırsa PR'da yalnızca değişen .py dosyaları, diğer olaylarda bütün depo taranır.
+    required: false
+    default: ''
+  exclude:
+    description: Atlanacak dosya kalıpları, her satıra bir tane (ör. tests/*).
+    required: false
+    default: ''
+  fail-on-findings:
+    description: 'true ise öneri bulunduğunda adım başarısız olur.'
+    required: false
+    default: 'false'
+  token:
+    description: PR'da değişen dosyaları okumak için kullanılan token.
+    required: false
+    default: ${{ github.token }}
+
+outputs:
+  findings:
+    description: Bulunan öneri sayısı.
+    value: ${{ steps.scan.outputs.findings }}
+
+runs:
+  using: composite
+  steps:
+    - id: files
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        INPUT_PATHS: ${{ inputs.paths }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        REPO: ${{ github.repository }}
+      run: |
+        set -euo pipefail
+        list="$RUNNER_TEMP/structscope-files.txt"
+        : > "$list"
+        if [ -n "$INPUT_PATHS" ]; then
+          for p in $INPUT_PATHS; do echo "$p" >> "$list"; done
+        elif [ -n "${PR_NUMBER:-}" ]; then
+          page=1
+          while :; do
+            names=$(gh api "repos/$REPO/pulls/$PR_NUMBER/files?per_page=100&page=$page" --jq '.[] | select(.status != "removed") | .filename')
+            [ -z "$names" ] && break
+            printf '%s\n' "$names" | grep -E '\.py$' >> "$list" || true
+            page=$((page + 1))
+          done
+        else
+          echo "." >> "$list"
+        fi
+        echo "list=$list" >> "$GITHUB_OUTPUT"
+        echo "count=$(grep -c . "$list" || true)" >> "$GITHUB_OUTPUT"
+
+    - id: scan
+      shell: bash
+      env:
+        LIST: ${{ steps.files.outputs.list }}
+        COUNT: ${{ steps.files.outputs.count }}
+        EXCLUDE: ${{ inputs.exclude }}
+        FAIL: ${{ inputs.fail-on-findings }}
+      run: |
+        set -uo pipefail
+        if [ "$COUNT" = "0" ]; then
+          echo "StructScope: taranacak Python dosyası yok."
+          printf '## StructScope taraması\n\nBu değişiklikte taranacak Python dosyası yok.\n' >> "$GITHUB_STEP_SUMMARY"
+          echo "findings=0" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        args=()
+        while IFS= read -r pat; do [ -n "$pat" ] && args+=(--exclude "$pat"); done <<< "$EXCLUDE"
+        mapfile -t files < "$LIST"
+        cli="$GITHUB_ACTION_PATH/python/structscope_cli.py"
+        python3 "$cli" --format github --summary "$GITHUB_STEP_SUMMARY" "${args[@]}" "${files[@]}"
+        n=$(python3 "$cli" --format json "${args[@]}" "${files[@]}" | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["findings"]))')
+        echo "findings=$n" >> "$GITHUB_OUTPUT"
+        if [ "$FAIL" = "true" ] && [ "$n" != "0" ]; then
+          echo "::error title=StructScope::$n performans önerisi bulundu (fail-on-findings: true)."
+          exit 1
+        fi

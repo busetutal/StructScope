@@ -1,0 +1,69 @@
+"""Phase 4: command line scanner used by the GitHub Action and the VS Code extension."""
+import io
+import json
+import pathlib
+import subprocess
+import sys
+import tempfile
+import unittest
+
+root = pathlib.Path(__file__).resolve().parents[1]
+CLI = root / 'python' / 'structscope_cli.py'
+EXAMPLE = root / 'examples' / 'yavas_kod.py'
+
+
+def run(*args, stdin=None):
+    p = subprocess.run([sys.executable, str(CLI), *args], input=stdin, capture_output=True, text=True, encoding='utf-8')
+    return p.returncode, p.stdout
+
+
+class Cli(unittest.TestCase):
+    def test_json_lists_every_pattern_in_example(self):
+        code, out = run('--format', 'json', str(EXAMPLE))
+        self.assertEqual(code, 0)
+        data = json.loads(out)
+        self.assertEqual(data['scanned'], 1)
+        got = {(f['kind'], f['line']) for f in data['findings']}
+        self.assertEqual(got, {('membership', 10), ('pop0', 18), ('nestedpair', 23), ('aggloop', 31), ('sortinloop', 37)})
+        pair = next(f for f in data['findings'] if f['kind'] == 'nestedpair')
+        self.assertIn('butce - eleman', pair['after'])  # uses the real target name
+        self.assertTrue(pair['algorithm'])
+
+    def test_github_annotations_are_single_line_and_escaped(self):
+        code, out = run('--format', 'github', str(EXAMPLE))
+        lines = [l for l in out.splitlines() if l.startswith('::warning')]
+        self.assertEqual(len(lines), 5)
+        self.assertTrue(all('file=' in l and ',line=' in l and 'title=StructScope%3A ' in l for l in lines))
+        self.assertTrue(any('%0A' in l for l in lines))
+
+    def test_fail_on_findings_and_summary(self):
+        with tempfile.TemporaryDirectory() as d:
+            summary = pathlib.Path(d, 'ozet.md')
+            code, _ = run('--fail-on-findings', '--summary', str(summary), str(EXAMPLE))
+            self.assertEqual(code, 1)
+            md = summary.read_text(encoding='utf-8')
+            self.assertIn('**5 öneri**', md)
+            self.assertIn('| `', md)
+
+    def test_clean_file_exit_zero(self):
+        code, out = run('--fail-on-findings', '--stdin', '--stdin-name', 'temiz.py', stdin='def f(a):\n    return sum(a)\n')
+        self.assertEqual(code, 0)
+        self.assertIn('0 öneri', out)
+
+    def test_syntax_error_is_reported_not_crashed(self):
+        code, out = run('--format', 'json', '--stdin', stdin='def f(a:\n    pass\n')
+        data = json.loads(out)
+        self.assertEqual(code, 0)
+        self.assertEqual(data['errors'][0]['line'], 1)
+        self.assertIn('parantez', data['errors'][0]['message'])
+
+    def test_directory_walk_and_exclude(self):
+        code, out = run('--format', 'json', '--exclude', 'tests/*', str(root / 'examples'), str(root / 'tests' / 'fixtures'))
+        data = json.loads(out)
+        self.assertEqual(data['scanned'], 2)
+        code, out = run('--format', 'json', '--exclude', '*fixtures*', str(root / 'examples'), str(root / 'tests' / 'fixtures'))
+        self.assertEqual(json.loads(out)['scanned'], 1)
+
+
+if __name__ == '__main__':
+    unittest.main()

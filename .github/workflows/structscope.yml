@@ -1,0 +1,36 @@
+name: StructScope taraması
+
+# Bu depodaki GitHub Action'ı kendi örnek dosyası üzerinde dener.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Örnek dosyayı tara (uyarılar beklenir)
+        id: demo
+        uses: ./
+        with:
+          paths: examples/
+      - name: Beklenen sayıda öneri bulundu mu?
+        env:
+          N: ${{ steps.demo.outputs.findings }}
+        run: |
+          echo "Bulunan öneri: $N"
+          test "$N" = "5"
+      - name: PR'da değişen Python dosyalarını tara
+        if: github.event_name == 'pull_request'
+        uses: ./
+        with:
+          exclude: |
+            tests/*
+            examples/*

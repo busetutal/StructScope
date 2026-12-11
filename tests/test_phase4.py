@@ -63,6 +63,24 @@ class Algorithms(unittest.TestCase):
         self.assertEqual(r['mode'], 'static')
         self.assertEqual(k, [('nestedpair', 'x', 'equal')])
 
+    def test_method_sort_in_loop(self):
+        _, k = kinds('def f(a, qs):\n    out = []\n    for q in qs:\n        a.sort()\n        out.append(a[q % len(a)])\n    return out\n')
+        self.assertIn(('sortinloop', 'a', None), k)
+
+    def test_loop_variable_is_not_constant(self):
+        _, k = kinds('def f(m):\n    out = []\n    for row in m:\n        out.append(sorted(row))\n        out.append(max(row))\n    return out\n')
+        self.assertEqual(k, [])
+        _, k = kinds('def f(m):\n    return [max(row) for row in m]\n')
+        self.assertEqual(k, [])
+
+    def test_aggregate_in_comprehension(self):
+        _, k = kinds('def f(a):\n    return [x / max(a) for x in a]\n')
+        self.assertEqual(k, [('aggloop', 'a', 'max')])
+
+    def test_tuple_assigned_set_is_fast(self):
+        _, k = kinds('def f(a):\n    out, seen = [], set()\n    for x in a:\n        if x not in seen:\n            seen.add(x)\n            out.append(x)\n    return out\n')
+        self.assertNotIn('membership', [x[0] for x in k])
+
     def test_finance_fixture_still_clean(self):
         src = (root / 'tests' / 'fixtures' / 'etkilesimli_program.py').read_text(encoding='utf-8')
         r, k = kinds(src)
