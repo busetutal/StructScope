@@ -1,20 +1,31 @@
 (function(){
   let lang=readyLanguages()[0];
-  const examples=()=>lang.examples();
-  const load=key=>{const e=examples()[key];$('code').value=e.src;$('input').value=JSON.stringify(e.input);};
+  let set='examples';
+  const collections=()=>{const c=[['examples','Kalıp örnekleri',lang.examples()]];const p=lang.problems?.()||{};if(Object.keys(p).length)c.push(['problems','Problem seti',p]);return c;};
+  const current=()=>(collections().find(c=>c[0]===set)||collections()[0])[2];
+  const load=key=>{const e=current()[key];$('code').value=e.src;$('input').value=JSON.stringify(e.input);
+    const pb=$('problem');pb.hidden=!e.statement;
+    if(e.statement) pb.innerHTML=`<span class="gc-cat">${esc(e.level||'')}</span> <b>${esc(key)}</b><p>${esc(e.statement)}</p><p class="mut">Aşağıdaki ilk çözüm çalışıyor ama yavaş. "Analiz et ve ölç" ile darboğazı bul, daha hızlı sürümün aynı sonucu verdiğini gör.</p>`;};
+  const renderGallery=()=>{
+    const cols=collections();
+    $('galtabs').hidden=cols.length<2;
+    $('galtabs').innerHTML=cols.map(([id,label])=>`<button class="tab" role="tab" data-set="${id}" aria-selected="${id===set}">${esc(label)}</button>`).join('');
+    $('galtabs').querySelectorAll('.tab').forEach(b=>b.onclick=()=>{set=b.dataset.set;renderGallery();});
+    const ex=current(),keys=Object.keys(ex);
+    // Example gallery: cards grouped by category; the selected card is highlighted.
+    $('chips').innerHTML=keys.map((key,i)=>{const e=ex[key];return `<button class="chip gallery-card" data-example="${i}" aria-pressed="false"><span class="gc-top"><span class="gc-cat">${esc(e.cat||e.level||'')}</span><span class="gc-tag">${esc(e.tag||'')}</span></span><b>${esc(key)}</b><span class="gc-desc">${esc(e.desc||e.statement||'')}</span></button>`;}).join('');
+    const pick=i=>{load(keys[i]);$('chips').querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(+b.dataset.example===i)));};
+    $('chips').querySelectorAll('button').forEach(b=>b.onclick=()=>pick(+b.dataset.example));
+    pick(0);
+  };
   const applyLanguage=()=>{
     Engine.use(lang.runtime);
     $('codeLabel').textContent=`${lang.label} kodu`;
     $('code').setAttribute('aria-label',`${lang.label} kodu`);
     $('inputHint').innerHTML=lang.inputHint;
     $('langtag').textContent=readyLanguages().length>1?'Çok dilli':`Şu an: ${lang.label}`;
-    const keys=Object.keys(examples());
-    // Example gallery: cards grouped by category; the selected card is highlighted.
-    const ex=examples();
-    $('chips').innerHTML=keys.map((key,i)=>{const e=ex[key];return `<button class="chip gallery-card" data-example="${i}" aria-pressed="false"><span class="gc-top"><span class="gc-cat">${esc(e.cat||'')}</span><span class="gc-tag">${esc(e.tag||'')}</span></span><b>${esc(key)}</b><span class="gc-desc">${esc(e.desc||'')}</span></button>`;}).join('');
-    const pick=i=>{load(keys[i]);$('chips').querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(+b.dataset.example===i)));};
-    $('chips').querySelectorAll('button').forEach(b=>b.onclick=()=>pick(+b.dataset.example));
-    pick(0);
+    set='examples';
+    renderGallery();
   };
   // The language selector only appears once a second language is ready.
   if(readyLanguages().length>1) {

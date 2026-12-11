@@ -4,7 +4,7 @@
 const LANGUAGES = {
   python: {
     id: 'python', label: 'Python', status: 'ready', runtime: 'pyodide',
-    unit: 'fonksiyon', examples: () => EXAMPLES,
+    unit: 'fonksiyon', examples: () => EXAMPLES, problems: () => (typeof PROBLEMS !== 'undefined' ? PROBLEMS : {}),
     inputHint: 'Dış listedeki her değer bir parametre: iki parametre için <code>[[1,2,3],[2,4]]</code>. Bu veri doğrulamada ve animasyonda kullanılır.'
   }
 };
