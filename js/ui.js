@@ -26,7 +26,7 @@ function cardBody(f) {
   const M=META[f.kind];
   if(f.safe) return `<div class="cols"><div><p class="ctitle o">Orijinal</p>${codeBlock(S.src)}</div><div><p class="ctitle a">Alternatif aday</p>${codeBlock(f.altSrc)}</div></div>
     <details class="diffbox"><summary>Önce / sonra farkı · koduna uygulanmadı</summary><p class="mut">Fark, biçimi normalize edilmiş kod üzerinden gösterilir (yorumlar ve boşluklar karşılaştırılmaz). Değişikliği kendin uygulamak istersen alternatifi kopyalayabilirsin.</p>${diffBlock(S.A.normSrc,f.altSrc)}<button class="ghost copy-alt" data-f="${f.id}">Alternatif kodu kopyala</button> <span class="mut copied"></span></details>`;
-  if(f.static) return `<p class="ctitle a">Önerilen değişiklik · çalıştırılmadı</p>${staticExamples(f)}`;
+  if(f.static) return `<p class="ctitle a">${M.algo?'Önerilen yaklaşım · otomatik uygulanmaz, ölçülmez':'Önerilen değişiklik · çalıştırılmadı'}</p>${staticExamples(f)}`;
   if(f.hint) return `<div class="msg">${esc(f.reason)}</div><p class="ctitle a">Öneri · otomatik uygulanmadı ve doğrulanmadı</p>${codeBlock(f.hint)}`;
   return `<div class="cols"><div><p class="ctitle o">Orijinal</p>${codeBlock(S.src)}</div><div><p class="ctitle a">Otomatik dönüşüm yapılmadı</p><div class="msg">${esc(f.reason)}</div></div></div>`;
 }
@@ -34,12 +34,12 @@ function renderCards() {
   const A=S.A;
   let head='';
   if(A.mode==='static') {
-    head=`<section class="card static-banner"><h2>Statik analiz modu</h2><p>${richText(A.modeReason)}</p><p class="mut">Kod çalıştırılmadı; ${A.P.functions} fonksiyon/metot ve ${A.P.classes} sınıf okunarak yavaş veri yapısı kalıpları arandı. Hız ölçümü, davranış testi ve satır izi için tek bir fonksiyonu (1–3 parametreli, input() kullanmayan) ayrıca yapıştırabilirsin.</p>${A.findings.length?'':'<div class="msg">Belirgin bir veri yapısı sorunu bulunamadı. Aranan kalıplar: döngüde liste üyeliği, pop(0), count/index, ekle-sırala, min+remove, döngüde metin birleştirme ve sayısal döngüler. Bu, kodun en iyi hâlinde olduğu anlamına gelmez.</div>'}</section>`;
+    head=`<section class="card static-banner"><h2>Statik analiz modu</h2><p>${richText(A.modeReason)}</p><p class="mut">Kod çalıştırılmadı; ${A.P.functions} fonksiyon/metot ve ${A.P.classes} sınıf okunarak yavaş veri yapısı kalıpları arandı. Hız ölçümü, davranış testi ve satır izi için tek bir fonksiyonu (1–3 parametreli, input() kullanmayan) ayrıca yapıştırabilirsin.</p>${A.findings.length?'':'<div class="msg">Belirgin bir veri yapısı sorunu bulunamadı. Aranan kalıplar: döngüde liste üyeliği, pop(0), count/index, ekle-sırala, min+remove, döngüde metin birleştirme, sayısal döngüler, iç içe döngüde çift arama, döngüde sıralama ve döngüde tekrar hesaplanan min/max/sum. Bu, kodun en iyi hâlinde olduğu anlamına gelmez.</div>'}</section>`;
   }
   $('out').innerHTML=head+A.findings.map(f=>{
     const M=META[f.kind];
     return `<section class="card" id="card-${f.id}"><div class="section-head"><h2>${esc(M.title)} <span class="mut">→ ${M.altName}</span></h2><span class="tag">satır ${f.lineNos.join(', ')}</span></div>
-      <p class="mut">${esc(M.cx.join(' → '))}${f.static?' · <span class="badge warn">statik öneri</span>':''}</p>
+      <p class="mut">${esc(M.cx.join(' → '))}${M.algo?' · <span class="badge warn">algoritma önerisi</span>':f.static?' · <span class="badge warn">statik öneri</span>':''}</p>
       <div class="why"><b>Neden?</b> ${richText(explain(f))}</div>
       ${cardBody(f)}
       <details><summary>Genel bilgi, varsayımlar ve kontrol listesi</summary><p>${esc(M.why)}</p><ul>${M.caveats.map(c=>'<li>'+esc(c)+'</li>').join('')}</ul></details><div id="res-${f.id}"></div><div id="anim-${f.id}"></div></section>`;
