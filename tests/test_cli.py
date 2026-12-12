@@ -61,11 +61,11 @@ class Cli(unittest.TestCase):
     def test_directory_walk_and_exclude(self):
         code, out = run('--format', 'json', '--exclude', 'tests/*', str(root / 'examples'), str(root / 'tests' / 'fixtures'))
         data = json.loads(out)
-        self.assertEqual(data['scanned'], 3)  # examples/yavas_kod.py, examples/yavas_kod.js, fixture
+        self.assertEqual(data['scanned'], 4)  # examples/yavas_kod.py, examples/yavas_kod.js, examples/zaman_makinesi/stok.py, fixture
         code, out = run('--format', 'json', '--exclude', '*fixtures*', str(root / 'examples'), str(root / 'tests' / 'fixtures'))
-        self.assertEqual(json.loads(out)['scanned'], 2)
+        self.assertEqual(json.loads(out)['scanned'], 3)
         code, out = run('--format', 'json', '--lang', 'python', str(root / 'examples'))
-        self.assertEqual(json.loads(out)['scanned'], 1)
+        self.assertEqual(json.loads(out)['scanned'], 2)
 
     @unittest.skipUnless(shutil.which('node'), 'Node.js gerekli')
     def test_javascript_and_typescript(self):

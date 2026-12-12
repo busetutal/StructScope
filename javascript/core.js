@@ -903,7 +903,9 @@ var StructScopeJS = (function () {
       const custom = validateCustom(m.custom, m.k);
       let q = m.queries;
       if (Number.isInteger(m.nq)) q = Math.max(1, Math.min(m.nq, 100000));
-      const args = q === 'custom' ? custom : makeArgs(custom.map(v => shapeOf(v)), m.n, m.n * 7 + 1, m.scenario, q);
+      const seed = Number.isInteger(m.seed) ? m.seed : m.n * 7 + 1;
+      // Explicit arguments come from the worst-case input hunter (plain number arrays).
+      const args = Array.isArray(m.args) ? m.args : q === 'custom' ? custom : makeArgs(custom.map(v => shapeOf(v)), m.n, seed, m.scenario, q);
       // Browsers do not let a page measure the JavaScript heap of a worker; memory is not reported.
       if (m.op === 'memory') return {peak: null};
       try {
