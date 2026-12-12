@@ -7,6 +7,7 @@ It only reports suggestions; it never changes the scanned files.
     python python/structscope_cli.py --format json src/          # machine readable
     python python/structscope_cli.py --format github src/        # GitHub Actions annotations
     python python/structscope_cli.py --stdin --stdin-name a.py   # scan an unsaved editor buffer
+    python python/structscope_cli.py --only-certain src/         # skip "possible" list searches whose type is unknown
 
 Exit code: 0 normally, 1 with --fail-on-findings when something was found, 2 on usage errors.
 """
@@ -53,7 +54,8 @@ def scan_source(src, path='<stdin>'):
         out.append(dict(path=path, line=f['lineNos'][0], lines=f['lineNos'], kind=f['kind'], name=f['name'],
                         where=f.get('where'), title=title, alternative=alt, complexity=cx,
                         algorithm=f['kind'] in ('nestedpair', 'sortinloop', 'aggloop'),
-                        before=ex.get('before', ''), after=ex.get('after') or f.get('hint') or ''))
+                        before=ex.get('before', ''), after=ex.get('after') or f.get('hint') or '',
+                        certain=f.get('confidence', 'kesin') == 'kesin'))
     return out, None
 
 
@@ -80,6 +82,8 @@ def message(f):
     head = f"{f['title']} → {f['alternative']} ({f['complexity']}). `{f['name']}`{where}"
     if f['algorithm']:
         head += ' · algoritma önerisi, otomatik uygulanmaz'
+    if not f.get('certain', True):
+        head += ' · olası: türü koddan çıkarılamadı, liste ise geçerli'
     return head
 
 
@@ -124,6 +128,8 @@ def main(argv=None):
     ap.add_argument('--fail-on-findings', action='store_true', help='Öneri bulunursa çıkış kodu 1 olur')
     ap.add_argument('--stdin', action='store_true', help='Kodu standart girdiden oku')
     ap.add_argument('--stdin-name', default='<stdin>', help='--stdin ile raporda görünecek dosya adı')
+    ap.add_argument('--only-certain', action='store_true',
+                    help='Yalnızca kesin bulguları göster (türü koddan çıkarılamayan "olası" liste aramalarını atla)')
     ap.add_argument('--version', action='version', version='StructScope ' + core.VERSION)
     args = ap.parse_args(argv)
     if not args.paths and not args.stdin:
@@ -142,6 +148,8 @@ def main(argv=None):
     for name, src in sources:
         scanned += 1
         fs, err = scan_source(src, name)
+        if args.only_certain:
+            fs = [f for f in fs if f['certain']]
         if err:
             errors[name] = err
         if fs:
