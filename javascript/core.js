@@ -687,7 +687,7 @@ var StructScopeJS = (function () {
   const TARGET_SAMPLE = 0.005, MAX_INNER = 200, MAX_COPY_ITEMS = 2000000;
   const sizeOf = args => args.reduce((s, a) => s + (Array.isArray(a) ? a.length : a && typeof a === 'object' ? Object.keys(a).length : 1), 0);
   const median = xs => { const s = [...xs].sort((a, b) => a - b), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
-  function measure(fn, args, repeats, cap) {
+  function measure(fn, args, repeats, cap, target = TARGET_SAMPLE, maxInner = MAX_INNER) {
     const call = inner => {
       // Fresh copies are made before the timer starts; copying is not measured.
       const copies = [];
@@ -701,16 +701,17 @@ var StructScopeJS = (function () {
     if (warm > cap) return {t: warm, best: warm, maximum: warm, spread: 0, samples: [warm], over: true, inner: 1};
     for (let i = 0; i < 2 && warm < cap / 4; i++) warm = Math.min(warm, call(1));
     let inner = 1;
-    if (warm < TARGET_SAMPLE) inner = Math.min(MAX_INNER, Math.max(1, Math.floor(TARGET_SAMPLE / Math.max(warm, 1e-6)) + 1), Math.max(1, Math.floor(MAX_COPY_ITEMS / Math.max(1, sizeOf(args)))));
+    if (warm < target) inner = Math.min(maxInner, Math.max(1, Math.floor(target / Math.max(warm, 1e-7)) + 1), Math.max(1, Math.floor(MAX_COPY_ITEMS / Math.max(1, sizeOf(args)))));
     call(inner);
     const samples = [];
     for (let i = 0; i < repeats; i++) samples.push(call(inner));
     const t = median(samples), best = Math.min(...samples), maximum = Math.max(...samples);
     return {t, best, maximum, spread: (maximum - best) / Math.max(t, 1e-12), samples, over: false, inner};
   }
-  function bench(src, fname, args, repeats = 5, cap = 0.5) {
+  function bench(src, fname, args, repeats = 5, cap = 0.5, target = null) {
     const fn = load(src, fname, QUIET);
-    return measure(fn, args, repeats, cap);
+    // target: longer samples for tiny inputs (crossover finder), so a coarse timer does not tie them.
+    return target ? measure(fn, args, repeats, cap, Math.min(Number(target), 0.05), 20000) : measure(fn, args, repeats, cap);
   }
 
   function validateCustom(raw, k) {
@@ -910,7 +911,7 @@ var StructScopeJS = (function () {
       if (m.op === 'memory') return {peak: null};
       try {
         const repeats = Math.max(1, Math.min(parseInt(m.repeats || 5, 10), 9));
-        return bench(m.src, m.fname, args, repeats, Number(m.cap || 0.5));
+        return bench(m.src, m.fname, args, repeats, Number(m.cap || 0.5), m.target);
       } catch (e) {
         return {err: ((e && e.name) || 'Error') + ': ' + ((e && e.message) || e)};
       }

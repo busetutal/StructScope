@@ -42,16 +42,18 @@ async function labTask(key, fn, rerender) {
   if (busy) return;
   setBusy(true); $('bar').style.width = '0%';
   S.lab = S.lab || {}; const st = S.lab[key] = {running: true};
-  rerender();
-  try { await Engine.ensure(setStatus); await fn(st); setStatus('Deney tamamlandı.'); }
+  try { rerender(); await Engine.ensure(setStatus); await fn(st); setStatus('Deney tamamlandı.'); }
   catch (e) { st.error = e.message || String(e); setStatus('Deney tamamlanamadı.'); }
-  finally { st.running = false; setBusy(false); rerender(); }
+  finally { st.running = false; setBusy(false); try { rerender(); } catch (e) { console.error(e); } }
 }
 const progress = (i, total) => { $('bar').style.width = Math.min(100, i / total * 100) + '%'; };
 
 // Generic SVG plot: series of {x, y, lo, hi} points, optional dashed curves and reference lines.
 function labPlot(o) {
-  const W = 640, H = o.height || 260, L = 64, R = 14, T = 12, B = 40;
+  const W = 640, H = o.height || 260, L = 64, R = 30, T = 12, B = 40;
+  // Points that cannot be drawn (zero time on a log axis, infinite ratios) are left out.
+  const okY = v => Number.isFinite(v) && (!o.ylog || v > 0), okX = v => Number.isFinite(v) && (!o.xlog || v > 0);
+  o = {...o, series: o.series.map(s => ({...s, pts: s.pts.filter(p => okX(p.x) && okY(p.y))}))};
   const pts = o.series.flatMap(s => s.pts);
   if (!pts.length) return '';
   const xs = pts.map(p => p.x).concat(o.vlines?.map(v => v.x) || []), ys = pts.flatMap(p => [p.lo ?? p.y, p.hi ?? p.y]).concat(o.hlines?.map(h => h.y) || []).filter(v => v > 0 || !o.ylog);
@@ -463,11 +465,11 @@ function labFindingHTML(f) {
   const c = L.cross;
   if (c?.running) h += '<p class="mut">Deney sürüyor…</p>';
   if (c?.error) h += `<div class="msg err">${esc(c.error)}</div>`;
-  if (c?.pts?.length && !c.running) {
+  if (c?.pts?.length && !c.running && c.bracket) {
     const br = c.bracket;
     h += br.always === 'alt' ? `<div class="headline"><span class="big">her boyutta</span><span>${esc(alt)} en küçük girdide (n = ${fmtN(c.pts[0].n)}) bile daha hızlı; küçük veride de kaybettirmiyor.</span></div>`
       : br.always === 'orig' ? `<div class="headline"><span class="big">n ≤ ${fmtN(br.lo)}</span><span>denenen tüm boyutlarda orijinal daha hızlı veya eşit. Bu iş yükünde ${esc(alt)}'e geçmek kazandırmıyor.</span></div>`
-      : `<div class="headline"><span class="big">n ≈ ${fmtN(c.point)}</span><span>bu boyuttan itibaren <b>${esc(alt)}</b> öne geçiyor. Daha küçük girdilerde orijinal liste daha hızlı (kesişim ${fmtN(br.lo)} ile ${fmtN(br.hi)} arasında daraltıldı).</span></div>`;
+      : `<div class="headline"><span class="big">n ≈ ${fmtN(c.point)}</span><span>bu boyuttan itibaren <b>${esc(alt)}</b> öne geçiyor. Daha küçük girdilerde orijinal daha hızlı (kesişim ${fmtN(br.lo)} ile ${fmtN(br.hi)} arasında daraltıldı).</span></div>`;
     h += labPlot({series: [{name: 'orijinal / alternatif süre oranı', color: 'var(--accent)', pts: c.pts.map(p => ({x: p.n, y: p.ratio, color: p.ratio > 1 ? 'var(--alt)' : 'var(--orig)'}))}], xlog: true, ylog: true, yfmt: v => fmtX(v), hlines: [{y: 1, label: 'eşit'}], vlines: c.point ? [{x: c.point, label: 'n ≈ ' + fmtN(c.point)}] : [], title: 'Kesişim noktası', height: 220});
     h += '<p class="mut">1\'in üstü: alternatif daha hızlı. Her noktada iki varyant sırayla 5\'er kez ölçülür. Kesişim yakınında fark küçük olduğundan ölçüm gürültüsü birkaç elemanlık kaymaya yol açabilir.</p>';
   }
@@ -500,7 +502,9 @@ function labFindingBind(root, f) {
         if (r.err) throw new Error(r.err);
         (v === 'o' ? o : a).push(r.t);
       }
-      return labMedian(o) / labMedian(a);
+      const mo = labMedian(o), ma = labMedian(a);
+      if (!(mo > 0 && ma > 0)) throw new Error('Süreler bu tarayıcının zamanlayıcı çözünürlüğünün altında kaldı; kesişim ölçülemedi.');
+      return mo / ma;
     };
     let i = 0, wins = 0, sawLoss = false;
     for (let n = 1; n <= maxN; n *= 2) {
@@ -545,10 +549,10 @@ function labFindingBind(root, f) {
 async function findingTask(f, key, fn, rerender) {
   if (busy) return;
   const R = S.res[f.id]; R.lab = R.lab || {}; const st = R.lab[key] = {running: true};
-  setBusy(true); $('bar').style.width = '0%'; rerender();
-  try { await Engine.ensure(setStatus); await fn(st); setStatus('Deney tamamlandı.'); }
+  setBusy(true); $('bar').style.width = '0%';
+  try { rerender(); await Engine.ensure(setStatus); await fn(st); setStatus('Deney tamamlandı.'); }
   catch (e) { st.error = e.message || String(e); setStatus('Deney tamamlanamadı.'); }
-  finally { st.running = false; setBusy(false); rerender(); }
+  finally { st.running = false; setBusy(false); try { rerender(); } catch (e) { console.error(e); } }
 }
 
 // ---------------------------------------------------------------- performance time machine
