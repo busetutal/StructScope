@@ -6,6 +6,12 @@ Zaman makinesi, yavaşlığın hangi commit'te geldiğini ölçerek bulur.
 
 
 def eksik_urunler(siparisler, stok):
-    """Siparişte olup stokta olmayan ürün kodlarını sırasıyla döndürür."""
+    """Siparişte olup stokta olmayan ürün kodlarını sırasıyla döndürür; her kod bir kez."""
     stoktakiler = set(stok)
-    return [kod for kod in siparisler if kod not in stoktakiler]
+    gorulen = set()
+    sonuc = []
+    for kod in siparisler:
+        if kod not in stoktakiler and kod not in gorulen:
+            gorulen.add(kod)
+            sonuc.append(kod)
+    return sonuc
