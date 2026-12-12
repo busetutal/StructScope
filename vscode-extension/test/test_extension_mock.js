@@ -1,7 +1,7 @@
 // Activates extension.js against a minimal fake `vscode` module and scans the example file.
 const Module = require('module'), path = require('path'), fs = require('fs'), assert = require('assert');
 const handlers = {}, commands = {}, sets = new Map();
-const config = {pythonPath: '', scanOnSave: true, scanOnOpen: false, severity: 'warning'};
+const config = {pythonPath: '', scanOnSave: true, scanOnOpen: false, severity: 'warning', javascript: true};
 const example = path.join(__dirname, '..', '..', 'examples', 'yavas_kod.py');
 const text = fs.readFileSync(example, 'utf8'), lines = text.split('\n');
 const doc = {languageId: 'python', fileName: example, uri: {scheme: 'file', fsPath: example, toString: () => example},
@@ -37,5 +37,18 @@ const ext = require('../extension');
   config.severity = 'hint';
   await handlers.save(doc);
   assert.ok(sets.get(example).every(x => x.severity === 3));
+  // JavaScript and TypeScript are scanned in the extension host, without Python.
+  const mk = (file, languageId, src) => { const ls = src.split('\n'); return {languageId, fileName: file, uri: {scheme: 'file', fsPath: file}, getText: () => src, lineCount: ls.length, lineAt: i => ({range: {line: i}})}; };
+  const jsFile = path.join(__dirname, '..', '..', 'examples', 'yavas_kod.js');
+  config.pythonPath = '/yok/python';  // must not be needed
+  await handlers.save(mk(jsFile, 'javascript', fs.readFileSync(jsFile, 'utf8')));
+  assert.deepEqual(sets.get(jsFile).map(x => x.code.value), ['js_lookup', 'js_includes', 'js_spread']);
+  await handlers.save(mk('/tmp/a.ts', 'typescript', 'function f(a: number[], b: number[]): number[] {\n  return a.filter(x => b.indexOf(x) !== -1);\n}'));
+  assert.deepEqual(sets.get('/tmp/a.ts').map(x => [x.code.value, x.range.line]), [['js_includes', 1]]);
+  await handlers.save(mk('/tmp/b.js', 'javascript', 'function f( {'));
+  assert.equal(sets.get('/tmp/b.js')[0].code.value, 'syntax');
+  config.javascript = false; sets.clear();
+  await handlers.save(mk(jsFile, 'javascript', 'x'));
+  assert.equal(sets.size, 0);
   console.log('VS Code extension activation (mock) tests passed.');
 })().catch(e => { console.error(e); process.exit(1); });

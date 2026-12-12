@@ -2,6 +2,7 @@
 import io
 import json
 import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -60,9 +61,35 @@ class Cli(unittest.TestCase):
     def test_directory_walk_and_exclude(self):
         code, out = run('--format', 'json', '--exclude', 'tests/*', str(root / 'examples'), str(root / 'tests' / 'fixtures'))
         data = json.loads(out)
-        self.assertEqual(data['scanned'], 2)
+        self.assertEqual(data['scanned'], 3)  # examples/yavas_kod.py, examples/yavas_kod.js, fixture
         code, out = run('--format', 'json', '--exclude', '*fixtures*', str(root / 'examples'), str(root / 'tests' / 'fixtures'))
+        self.assertEqual(json.loads(out)['scanned'], 2)
+        code, out = run('--format', 'json', '--lang', 'python', str(root / 'examples'))
         self.assertEqual(json.loads(out)['scanned'], 1)
+
+    @unittest.skipUnless(shutil.which('node'), 'Node.js gerekli')
+    def test_javascript_and_typescript(self):
+        code, out = run('--format', 'json', '--lang', 'javascript', str(root / 'examples'))
+        data = json.loads(out)
+        self.assertEqual([f['kind'] for f in data['findings']], ['js_lookup', 'js_includes', 'js_spread'])
+        self.assertTrue(all(f['path'].endswith('yavas_kod.js') and f['title'] and f['after'] for f in data['findings']))
+        ts = 'interface K { id: number }\nexport function f(a: number[], b: K[]): (K | undefined)[] {\n  return a.map(x => b.find(k => k.id === x));\n}\n'
+        code, out = run('--format', 'json', '--stdin', '--stdin-name', 'web/a.ts', stdin=ts)
+        f = json.loads(out)['findings'][0]
+        self.assertEqual((f['kind'], f['line'], f['language']), ('js_lookup', 3, 'typescript'))
+        code, out = run('--format', 'github', '--stdin', '--stdin-name', 'b.js', stdin='function f( {')
+        self.assertIn('::notice file=b.js,line=1', out)
+        with tempfile.TemporaryDirectory() as d:
+            for name in ('x.min.js', 'types.d.ts', 'ok.mjs'):
+                pathlib.Path(d, name).write_text('for (const x of a) if (b.includes(x)) n++;', encoding='utf-8')
+            data = json.loads(run('--format', 'json', d)[1])
+            self.assertEqual((data['scanned'], len(data['findings'])), (1, 1))
+
+    def test_missing_node(self):
+        code, out = run('--format', 'json', '--node', '/yok/node', str(root / 'examples' / 'yavas_kod.js'))
+        data = json.loads(out)
+        self.assertEqual(code, 0)
+        self.assertIn('Node.js bulunamadı', data['errors'][0]['message'])
 
 
 if __name__ == '__main__':

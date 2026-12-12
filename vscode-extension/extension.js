@@ -4,6 +4,14 @@ const path = require('path');
 const {pythonCandidates, parseReport, toDiagnostics} = require('./lib/diagnostics');
 
 const CLI = path.join(__dirname, 'python', 'structscope_cli.py');
+// JavaScript/TypeScript run in the extension host itself (Node.js); no Python needed for them.
+const JS_LANGUAGES = new Set(['javascript', 'javascriptreact', 'typescript', 'typescriptreact']);
+let jsScanner = null;
+const scanJs = doc => {
+  jsScanner = jsScanner || require('./javascript/scan.js');
+  const {findings, error} = jsScanner.scanSource(doc.getText(), doc.fileName);
+  return {findings, errors: error ? [error] : []};
+};
 let collection, output, workingPython = null;
 
 function runCli(python, doc) {
@@ -19,26 +27,40 @@ function runCli(python, doc) {
   });
 }
 
+function show(doc, data, cfg, quiet) {
+  const diags = toDiagnostics(data, doc.lineCount, cfg.get('severity')).map(d => {
+    const range = doc.lineAt(d.line).range;
+    const severity = [null, vscode.DiagnosticSeverity.Warning, vscode.DiagnosticSeverity.Information, vscode.DiagnosticSeverity.Hint][d.severity];
+    const x = new vscode.Diagnostic(range, d.message, severity);
+    x.source = 'StructScope';
+    x.code = {value: d.code, target: vscode.Uri.parse('https://busetutal.github.io/StructScope/')};
+    x.relatedInformation = d.related.map(l => new vscode.DiagnosticRelatedInformation(new vscode.Location(doc.uri, doc.lineAt(l).range), 'aynı kalıbın parçası'));
+    return x;
+  });
+  collection.set(doc.uri, diags);
+  if (!quiet) vscode.window.setStatusBarMessage(`StructScope: ${data.findings.length} öneri`, 4000);
+}
+
 async function scan(doc, {quiet = true} = {}) {
-  if (!doc || doc.languageId !== 'python' || doc.uri.scheme === 'git') return;
+  if (!doc || doc.uri.scheme === 'git') return;
   const cfg = vscode.workspace.getConfiguration('structscope');
+  if (JS_LANGUAGES.has(doc.languageId)) {
+    if (!cfg.get('javascript')) return;
+    try { show(doc, scanJs(doc), cfg, quiet); }
+    catch (e) {
+      output.appendLine(`[${new Date().toLocaleTimeString()}] ${doc.fileName}: ${e && (e.stack || e.message)}`);
+      if (!quiet) vscode.window.showErrorMessage('StructScope bu dosyayı tarayamadı. Ayrıntılar StructScope çıktı panelinde.');
+    }
+    return;
+  }
+  if (doc.languageId !== 'python') return;
   const candidates = workingPython ? [workingPython] : pythonCandidates(cfg.get('pythonPath'), process.platform);
   let lastErr;
   for (const py of candidates) {
     try {
       const data = parseReport(await runCli(py, doc));
       workingPython = py;
-      const diags = toDiagnostics(data, doc.lineCount, cfg.get('severity')).map(d => {
-        const range = doc.lineAt(d.line).range;
-        const severity = [null, vscode.DiagnosticSeverity.Warning, vscode.DiagnosticSeverity.Information, vscode.DiagnosticSeverity.Hint][d.severity];
-        const x = new vscode.Diagnostic(range, d.message, severity);
-        x.source = 'StructScope';
-        x.code = {value: d.code, target: vscode.Uri.parse('https://busetutal.github.io/StructScope/')};
-        x.relatedInformation = d.related.map(l => new vscode.DiagnosticRelatedInformation(new vscode.Location(doc.uri, doc.lineAt(l).range), 'aynı kalıbın parçası'));
-        return x;
-      });
-      collection.set(doc.uri, diags);
-      if (!quiet) vscode.window.setStatusBarMessage(`StructScope: ${data.findings.length} öneri`, 4000);
+      show(doc, data, cfg, quiet);
       return;
     } catch (e) { lastErr = e; if (e.code !== 'ENOENT') break; }
   }

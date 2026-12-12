@@ -1,30 +1,87 @@
 {
   "name": "structscope",
   "displayName": "StructScope",
-  "description": "Python kodunda yavaş veri yapısı ve algoritma kalıplarını editörde işaretler. Kodu çalıştırmaz, değiştirmez.",
-  "version": "0.1.0",
+  "description": "Python, JavaScript ve TypeScript kodunda yavaş veri yapısı ve algoritma kalıplarını editörde işaretler. Kodu çalıştırmaz, değiştirmez.",
+  "version": "0.2.0",
   "publisher": "busetutal",
-  "repository": {"type": "git", "url": "https://github.com/busetutal/StructScope"},
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/busetutal/StructScope"
+  },
   "homepage": "https://busetutal.github.io/StructScope/",
-  "engines": {"vscode": "^1.85.0"},
-  "categories": ["Linters", "Programming Languages"],
-  "keywords": ["python", "performance", "data structures", "big-o", "linter"],
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Linters",
+    "Programming Languages"
+  ],
+  "keywords": [
+    "python",
+    "javascript",
+    "typescript",
+    "performance",
+    "data structures",
+    "big-o",
+    "linter"
+  ],
   "icon": "icon.png",
-  "activationEvents": ["onLanguage:python"],
+  "activationEvents": [
+    "onLanguage:python",
+    "onLanguage:javascript",
+    "onLanguage:javascriptreact",
+    "onLanguage:typescript",
+    "onLanguage:typescriptreact"
+  ],
   "main": "./extension.js",
   "contributes": {
     "commands": [
-      {"command": "structscope.scanFile", "title": "StructScope: Bu dosyayı tara"},
-      {"command": "structscope.clear", "title": "StructScope: Uyarıları temizle"},
-      {"command": "structscope.openWeb", "title": "StructScope: Ölçüm sayfasını aç"}
+      {
+        "command": "structscope.scanFile",
+        "title": "StructScope: Bu dosyayı tara"
+      },
+      {
+        "command": "structscope.clear",
+        "title": "StructScope: Uyarıları temizle"
+      },
+      {
+        "command": "structscope.openWeb",
+        "title": "StructScope: Ölçüm sayfasını aç"
+      }
     ],
     "configuration": {
       "title": "StructScope",
       "properties": {
-        "structscope.pythonPath": {"type": "string", "default": "", "description": "Python yorumlayıcısı. Boşsa python3, python ve py sırayla denenir."},
-        "structscope.scanOnSave": {"type": "boolean", "default": true, "description": "Python dosyası kaydedilince tara."},
-        "structscope.scanOnOpen": {"type": "boolean", "default": true, "description": "Python dosyası açılınca tara."},
-        "structscope.severity": {"type": "string", "enum": ["warning", "information", "hint"], "default": "warning", "description": "Uyarıların editörde görünme düzeyi."}
+        "structscope.pythonPath": {
+          "type": "string",
+          "default": "",
+          "description": "Python yorumlayıcısı. Boşsa python3, python ve py sırayla denenir."
+        },
+        "structscope.scanOnSave": {
+          "type": "boolean",
+          "default": true,
+          "description": "Python/JavaScript/TypeScript dosyası kaydedilince tara."
+        },
+        "structscope.scanOnOpen": {
+          "type": "boolean",
+          "default": true,
+          "description": "Python/JavaScript/TypeScript dosyası açılınca tara."
+        },
+        "structscope.severity": {
+          "type": "string",
+          "enum": [
+            "warning",
+            "information",
+            "hint"
+          ],
+          "default": "warning",
+          "description": "Uyarıların editörde görünme düzeyi."
+        },
+        "structscope.javascript": {
+          "type": "boolean",
+          "default": true,
+          "description": "JavaScript ve TypeScript dosyalarını da tara (Python gerekmez)."
+        }
       }
     }
   },

@@ -40,7 +40,7 @@ for(const k of ['nestedpair','sortinloop','aggloop']) assert.ok(META[k].algo&&ME
 assert.equal(cleanError('Traceback (most recent call last):\n  File "x", line 1\nValueError: bozuk'),'Beklenmeyen bir hata oluştu: ValueError: bozuk');
 assert.equal(cleanError('tek satır'),'tek satır');
 assert.deepEqual(readyLanguages().map(l=>l.id),['python','javascript']);
-assert.ok(LANGUAGES.javascript.staticOnly && LANGUAGES.javascript.runtime==='acornjs');
+assert.ok(!LANGUAGES.javascript.staticOnly && LANGUAGES.javascript.runtime==='acornjs' && LANGUAGES.javascript.inputHint);
 assert.equal(LANGUAGES.python.runtime,'pyodide');
 // Growth uses repeated inner calls: tiny per-call times count when the timed sample is long enough
 assert.equal(estimateGrowth([100,300,1000,3000].map(n=>({n,t:1e-8*n,inner:200}))).label.startsWith('O(n)'),true);
