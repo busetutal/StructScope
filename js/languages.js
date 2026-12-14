@@ -8,13 +8,13 @@ const LANGUAGES = {
     inputHint: 'Dış listedeki her değer bir parametre: iki parametre için <code>[[1,2,3],[2,4]]</code>. Bu veri doğrulamada ve animasyonda kullanılır.'
   },
   javascript: {
-    id: 'javascript', label: 'JavaScript', status: 'ready', runtime: 'acornjs', staticOnly: true,
+    id: 'javascript', label: 'JavaScript', status: 'ready', runtime: 'acornjs',
     unit: 'fonksiyon', examples: () => (typeof EXAMPLES_JS !== 'undefined' ? EXAMPLES_JS : {}),
-    modeHint: 'JavaScript kodu çalıştırılmaz: fonksiyonlar, sınıflar ve modüller statik olarak incelenir. Hız ölçümü ve davranış testi JavaScript için sonraki adımda gelecek.',
-    inputHint: ''
+    modeHint: 'Tek bir fonksiyon (1–3 parametre) yapıştırırsan alternatifiyle birlikte tarayıcıda çalıştırılır, davranışı karşılaştırılır ve süresi ölçülür. DOM, fetch, import veya dosyada doğrudan çalışan komutlar içeren kodlar ve TypeScript statik olarak incelenir.',
+    inputHint: 'Dış listedeki her değer bir parametre, ör. <code>[[{"id":1}],[1,2]]</code>. Boş bırakırsan koddan tahmin edilen bir örnek yazılır. Otomatik ölçümde diziler ve sözlükler bu örneğin biçimiyle n elemana büyütülür; tek değerler aynen kalır.'
   }
 };
 // Planned languages, shown only as roadmap information.
-const PLANNED_LANGUAGES = ['TypeScript', 'Java', 'C#', 'C++', 'Go'];
+const PLANNED_LANGUAGES = ['Java', 'C#', 'C++', 'Go'];  // TypeScript is read statically by the JavaScript core
 const readyLanguages = () => Object.values(LANGUAGES).filter(l => l.status === 'ready');
 if (typeof module !== 'undefined') module.exports = {LANGUAGES, PLANNED_LANGUAGES, readyLanguages};

@@ -34,7 +34,7 @@ function renderCards() {
   const A=S.A;
   let head='';
   if(A.mode==='static' && A.lang==='javascript') {
-    head=`<section class="card static-banner"><h2>JavaScript · statik analiz</h2><p>${richText(A.modeReason)}.</p><p class="mut">Kod çalıştırılmadı; ${A.P.functions} fonksiyon ve ${A.P.classes} sınıf okunarak yavaş kalıplar arandı.</p>${A.findings.length?'':'<div class="msg">Belirgin bir sorun bulunamadı. Aranan kalıplar: döngüde includes/indexOf, find/filter ile anahtar arama, filter(...).length ile sayım, shift/unshift, döngüde spread/concat ile kopyalama, iç içe döngüde çift arama, döngüde sıralama ve Math.max/min(...dizi). Bu, kodun en iyi hâlinde olduğu anlamına gelmez.</div>'}</section>`;
+    head=`<section class="card static-banner"><h2>${A.dialect==='ts'?'TypeScript':'JavaScript'} · statik analiz</h2><p>${richText(A.modeReason)}</p><p class="mut">Kod çalıştırılmadı; ${A.P.functions} fonksiyon ve ${A.P.classes} sınıf okunarak yavaş kalıplar arandı.</p>${A.findings.length?'':'<div class="msg">Belirgin bir sorun bulunamadı. Aranan kalıplar: döngüde includes/indexOf, find/filter ile anahtar arama, filter(...).length ile sayım, shift/unshift, döngüde spread/concat ile kopyalama, iç içe döngüde çift arama, döngüde sıralama ve Math.max/min(...dizi). Bu, kodun en iyi hâlinde olduğu anlamına gelmez.</div>'}</section>`;
   } else if(A.mode==='static') {
     head=`<section class="card static-banner"><h2>Statik analiz modu</h2><p>${richText(A.modeReason)}</p><p class="mut">Kod çalıştırılmadı; ${A.P.functions} fonksiyon/metot ve ${A.P.classes} sınıf okunarak yavaş veri yapısı kalıpları arandı. Hız ölçümü, davranış testi ve satır izi için tek bir fonksiyonu (1–3 parametreli, input() kullanmayan) ayrıca yapıştırabilirsin.</p>${A.findings.length?'':'<div class="msg">Belirgin bir veri yapısı sorunu bulunamadı. Aranan kalıplar: döngüde liste üyeliği, pop(0), count/index, ekle-sırala, min+remove, döngüde metin birleştirme, sayısal döngüler, iç içe döngüde çift arama, döngüde sıralama ve döngüde tekrar hesaplanan min/max/sum. Bu, kodun en iyi hâlinde olduğu anlamına gelmez.</div>'}</section>`;
   }
@@ -131,7 +131,7 @@ function costHTML(f) {
   <div class="table-wrap"><table><thead><tr><th>Aylık (30 gün)</th><th>Orijinal</th><th>${esc(META[f.kind].altName)}</th><th>Fark</th></tr></thead><tbody>
   ${row('CPU süresi (saat)',eo.cpuHoursMonth,ea.cpuHoursMonth,v=>num(v))}${row('Enerji (kWh)',eo.kWhMonth,ea.kWhMonth,v=>num(v,2))}${row('Bulut maliyeti',eo.usdMonth,ea.usdMonth,money)}${row('Karbon (kg CO₂)',eo.co2KgMonth,ea.co2KgMonth,v=>num(v,2))}
   </tbody></table></div>
-  <p class="mut">Varsayılanlar: sunucu çekirdeği başına ~10 W, vCPU saati ~0,04 $ (büyük bulut sağlayıcılarında genel amaçlı sunucular için kaba ortalama), 0,44 kg CO₂/kWh (Türkiye elektrik şebekesi için yaklaşık değer). Süreler tarayıcıdaki Pyodide'den gelir; yerel CPython genellikle daha hızlıdır. Bellek, ağ, boşta bekleme ve sunucu kapasitesi hesaba katılmaz. Bu bir büyüklük sırası tahminidir.</p></div>`;
+  <p class="mut">Varsayılanlar: sunucu çekirdeği başına ~10 W, vCPU saati ~0,04 $ (büyük bulut sağlayıcılarında genel amaçlı sunucular için kaba ortalama), 0,44 kg CO₂/kWh (Türkiye elektrik şebekesi için yaklaşık değer). ${S.A.lang==='javascript'?'Süreler bu tarayıcının JavaScript motorundan gelir; Node.js veya başka bir tarayıcıda farklı olabilir.':'Süreler tarayıcıdaki Pyodide\'den gelir; yerel CPython genellikle daha hızlıdır.'} Bellek, ağ, boşta bekleme ve sunucu kapasitesi hesaba katılmaz. Bu bir büyüklük sırası tahminidir.</p></div>`;
 }
 async function runMap(f) {
   if(busy) return;
@@ -192,6 +192,7 @@ function renderResult(f) {
         }
       }
       h+='</tbody></table></div>';
+      if(S.A.lang==='javascript') h+=`<p class="mut">Bellek: tarayıcılar bir sayfanın JavaScript yığınını ölçmesine izin vermediği için bellek ölçülmedi.${['js_includes','js_indexof','js_lookup','js_count'].includes(f.kind)?' '+esc(META[f.kind].altName)+' veri boyutuyla orantılı (O(n)) ek bellek kullanır.':''}</p>`;
       if(run.mem) h+=`<p class="mut">Python izlenen ek bellek · n=${fmtN(run.mem.n)}: orijinal ${fmtB(run.mem.orig)}, alternatif ${fmtB(run.mem.alt)}. Tarayıcının toplam belleği değildir.</p>`;
     }
     h+='</div>';
@@ -227,6 +228,11 @@ async function run() {
       A.findings.forEach(f=>S.res[f.id]={runs:{}}); renderCards(); renderReport();
       setStatus(A.findings.length?`Statik analiz tamamlandı: ${A.findings.length} öneri.`:'Statik analiz tamamlandı.');
       return;
+    }
+    // JavaScript: with no test input, a sample guessed from how the code uses its parameters is filled in.
+    if(A.lang==='javascript'&&A.P.sampleInput&&/^\s*(\[\s*\])?\s*$/.test($('input').value)) {
+      $('input').value=JSON.stringify(A.P.sampleInput);
+      setStatus('Test girdisi boştu; koddan tahmin edilen örnek girdi yazıldı. Gerekirse düzenleyip yeniden çalıştırabilirsin.');
     }
     const custom=parseInput($('input').value,A.P.params.length);
     if(!A.findings.length) { $('out').innerHTML='<div class="card">Desteklenen bir kullanım bulunamadı. Bu sonuç kodun zaten en iyi olduğu anlamına gelmez.</div>'; setStatus('Analiz tamamlandı.'); return; }
@@ -270,15 +276,17 @@ async function run() {
         const R=S.res[f.id].runs[scenario];
         const common=R.pts.filter(p=>p.t<.1&&O.pts.some(o=>o.n===p.n&&o.t<.1));
         const point=common.at(-1);
-        if(point) {
+        if(point&&A.lang!=='javascript') {
           const orig=await Engine.call({...base,op:'memory',src,n:point.n});
           const alt=await Engine.call({...base,op:'memory',src:f.altSrc,n:point.n});
           R.mem={n:point.n,orig:orig.peak,alt:alt.peak};renderResult(f);
         }
       }
     }
+    // Line heatmap and step-by-step trace exist for Python only.
+    const traced=A.lang==='javascript'?[]:safe;
     // Line heatmap: one traced run per accepted variant at a moderate size.
-    for(const f of safe) {
+    for(const f of traced) {
       const entry=Object.entries(S.res[f.id].runs).find(([,r])=>r.verify?.status==='same');
       if(!entry) continue;
       const [scenario]=entry;
@@ -291,7 +299,7 @@ async function run() {
         S.res[f.id].profile={n,original,alternative};renderResult(f);
       } catch(e) { if(!Engine.ready) await Engine.ensure(setStatus); }
     }
-    for(const f of safe) {
+    for(const f of traced) {
       setStatus('Özel girdinin satır izleri hazırlanıyor…');
       const base={op:'trace',fname:A.P.fname,k:A.P.params.length,custom};
       const original=await Engine.call({...base,src});
@@ -319,7 +327,7 @@ function selectLine(ta,line) {
   try{ta.focus();ta.setSelectionRange(start,start+(lines[line-1]||'').length);}catch{}
 }
 function reportData() {
-  return {app:'StructScope',version:'2.5.0',completed:S.complete,createdAt:S.date,
+  return {app:'StructScope',version:'2.6.0',completed:S.complete,createdAt:S.date,
     environment:S.environment,method:{estimator:'median',repeats:5,warmups:1,inputCopyExcluded:true,preparationIncluded:true,timeoutSeconds:25,seedRule:'n * 7 + 1',verification:'return + arguments after call + stdout + exceptions',limits:'Evidence on tested inputs, not a proof; WebAssembly runtime.'},
     code:S.src,input:S.custom,queries:S.queries,scenarios:S.scenarios,sizes:S.sizes,analysis:S.A,originals:S.originals,results:S.res};
 }
@@ -335,7 +343,7 @@ async function openShared(token) {
   setStatus('Paylaşılan rapor gösteriliyor.');
 }
 function reportText() {
-  const lines=['StructScope v2 — Deney raporu',S.date,`Durum: ${S.complete?'Tamamlandı':'Kısmi / durduruldu'}`,(S.A.lang==='javascript'?`JavaScript (statik, ${S.environment.runtime||'Acorn'})`:`Python: ${S.environment.python}`),`İş yükü: ${S.queries}`,`Girdi: ${JSON.stringify(S.custom)}`,''];
+  const lines=['StructScope v2 — Deney raporu',S.date,`Durum: ${S.complete?'Tamamlandı':'Kısmi / durduruldu'}`,(S.A.lang==='javascript'?`JavaScript (${S.A.mode==='static'?'statik, ':''}${S.environment.runtime||'Acorn'}${S.A.mode==='run'&&S.environment.engine?', '+S.environment.engine:''})`:`Python: ${S.environment.python}`),`İş yükü: ${S.queries}`,`Girdi: ${JSON.stringify(S.custom)}`,''];
   if(S.A.mode==='static') lines.push('Statik analiz modu: '+S.A.modeReason,'');
   for(const f of S.A.findings) {
     lines.push(`${META[f.kind].title} → ${META[f.kind].altName} (satır ${f.lineNos.join(', ')})`);

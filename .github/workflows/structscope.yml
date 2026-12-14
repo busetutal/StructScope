@@ -26,14 +26,15 @@ jobs:
           N: ${{ steps.demo.outputs.findings }}
         run: |
           echo "Bulunan öneri: $N"
-          test "$N" = "5"
-      - name: PR'da değişen Python dosyalarını tara
+          test "$N" = "8"
+      - name: PR'da değişen Python/JavaScript dosyalarını tara
         if: github.event_name == 'pull_request'
         uses: ./
         with:
           exclude: |
             tests/*
             examples/*
+            javascript/vendor/*
 
   vscode:
     runs-on: ubuntu-latest

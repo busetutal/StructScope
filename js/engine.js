@@ -18,13 +18,15 @@ const RUNTIMES = {
         }
       } catch(e) { self.postMessage({id:m.id,error:String(e.message || e)}); } };`
   },
-  // JavaScript: parsed with Acorn inside the worker; the user's code is never executed.
+  // JavaScript: parsed with Acorn (TypeScript through a plugin) inside the worker. A single runnable
+  // function and its alternatives are executed and timed in the same worker.
   acornjs: {
     core: 'javascript/core.js',
     initTimeout: 30000,
+    // A blob worker has no base URL, so the bundled parser is loaded by its absolute address.
     worker: () => `let core; self.onmessage = ({data:m}) => { try {
         if(m.op === 'init') {
-          importScripts('https://cdn.jsdelivr.net/npm/acorn@8.14.0/dist/acorn.js');
+          importScripts(${JSON.stringify(new URL('javascript/vendor/parsers.js', location.href).href)});
           core = (0, eval)(m.core + '\\n;StructScopeJS');
           self.postMessage({id:m.id,value:true});
         } else {

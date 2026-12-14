@@ -1,4 +1,4 @@
-// JavaScript core (static analysis). Needs acorn: npm i --no-save --prefix /tmp/acorn acorn@8.14.0 && NODE_PATH=/tmp/acorn/node_modules
+// JavaScript core: pattern detection. Acorn comes from javascript/vendor/parsers.js; no npm install needed.
 const assert = require('assert');
 const C = require('../javascript/core.js');
 const {EXAMPLES_JS} = require('../js/examples_js.js');
@@ -11,11 +11,14 @@ const expected = {'Siparişe kullanıcı ekle': 'js_lookup', 'Ortak elemanlar': 
   'Genişlik öncelikli arama': 'js_shift', 'reduce ile nesne kurma': 'js_spread', 'Toplamı hedef olan çift': 'nestedpair', 'Puanları normalleştir': 'aggloop'};
 for (const [name, e] of Object.entries(EXAMPLES_JS)) {
   const r = analyze(e.src);
-  assert.equal(r.mode, 'static'); assert.equal(r.lang, 'javascript');
+  assert.equal(r.mode, 'run'); assert.equal(r.lang, 'javascript');
   assert.deepEqual(r.findings.map(f => f.kind), [expected[name]], name);
   const f = r.findings[0];
   assert.ok(META[f.kind] && explain(f).includes('satır ' + f.lineNos[0]), name);
-  assert.ok(f.examples[0].after.length > 10 && !f.safe && f.static, name);
+  assert.ok(f.examples[0].after.length > 10, name);
+  // Every example but the algorithm-only pair search gets a measurable alternative.
+  assert.equal(f.safe, f.kind !== 'nestedpair', name);
+  assert.equal(r.P.params.length, e.input.length, name);
 }
 
 // Membership: indexOf compared with -1, Set/strings are not flagged, outside a loop is fine
@@ -45,9 +48,10 @@ assert.equal(pair.variant, 'sum'); assert.ok(pair.examples[0].after.includes('t 
 // Friendly syntax errors, TypeScript hint, unsupported ops
 let r = analyze('function f(a) {\n  for (const x of a {\n  }\n}');
 assert.equal(r.__error__.line, 2); assert.ok(r.__error__.message.startsWith('Satır 2: Beklenmeyen simge'));
-r = analyze('function f(a: number[]): number { return 1; }');
-assert.ok(r.__error__.hint.includes('TypeScript'));
+r = analyze('function f(a: number[], b: number[]): number { let n = 0; for (const x of a) if (b.includes(x)) n++; return n; }');
+assert.equal(r.mode, 'static'); assert.equal(r.dialect, 'ts'); assert.deepEqual(r.findings.map(f => f.kind), ['js_includes']);
+assert.ok(r.modeReason.includes('TypeScript'));
 assert.ok(analyze('   ').__error__.message.includes('boş'));
-assert.ok(JSON.parse(C.dispatch('{"op":"bench"}')).__error__.message.includes('desteklenmiyor'));
+assert.ok(JSON.parse(C.dispatch('{"op":"trace"}')).__error__.message.includes('desteklenmiyor'));
 assert.equal(JSON.parse(C.dispatch('{"op":"meta"}')).language, 'JavaScript');
 console.log('JavaScript core tests passed.');
