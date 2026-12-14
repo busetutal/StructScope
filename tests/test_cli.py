@@ -61,9 +61,9 @@ class Cli(unittest.TestCase):
     def test_directory_walk_and_exclude(self):
         code, out = run('--format', 'json', '--exclude', 'tests/*', str(root / 'examples'), str(root / 'tests' / 'fixtures'))
         data = json.loads(out)
-        self.assertEqual(data['scanned'], 4)  # examples/yavas_kod.py, examples/yavas_kod.js, examples/zaman_makinesi/stok.py, fixture
+        self.assertEqual(data['scanned'], 5)  # examples/yavas_kod.py, .js, YavasKod.java, zaman_makinesi/stok.py, fixture
         code, out = run('--format', 'json', '--exclude', '*fixtures*', str(root / 'examples'), str(root / 'tests' / 'fixtures'))
-        self.assertEqual(json.loads(out)['scanned'], 3)
+        self.assertEqual(json.loads(out)['scanned'], 4)
         code, out = run('--format', 'json', '--lang', 'python', str(root / 'examples'))
         self.assertEqual(json.loads(out)['scanned'], 2)
 
@@ -84,6 +84,25 @@ class Cli(unittest.TestCase):
                 pathlib.Path(d, name).write_text('for (const x of a) if (b.includes(x)) n++;', encoding='utf-8')
             data = json.loads(run('--format', 'json', d)[1])
             self.assertEqual((data['scanned'], len(data['findings'])), (1, 1))
+
+    @unittest.skipUnless(shutil.which('node'), 'Node.js gerekli')
+    def test_java(self):
+        code, out = run('--format', 'json', '--lang', 'java', str(root / 'examples'))
+        data = json.loads(out)
+        self.assertEqual(data['scanned'], 1)
+        got = [(f['kind'], f['line'], f['certain'], f['language']) for f in data['findings']]
+        self.assertEqual(got, [('java_lookup', 11, True, 'java'), ('java_contains', 12, True, 'java'),
+                               ('java_remove0', 24, True, 'java'), ('java_strconcat', 36, True, 'java')])
+        self.assertTrue(all(f['title'] and f['alternative'] and f['after'] for f in data['findings']))
+        # A receiver declared as Collection may already be a Set: reported as possible, hidden by --only-certain.
+        src = 'class C {\n  int f(java.util.Collection<String> c, java.util.List<String> l) {\n    int n = 0;\n    for (String x : l) if (c.contains(x)) n++;\n    return n;\n  }\n}\n'
+        f = json.loads(run('--format', 'json', '--stdin', '--stdin-name', 'C.java', stdin=src)[1])['findings'][0]
+        self.assertEqual((f['kind'], f['certain']), ('java_contains', False))
+        self.assertIn('Collection<String>', f['note'])
+        self.assertIn('olası', run('--stdin', '--stdin-name', 'C.java', stdin=src)[1])
+        self.assertEqual(json.loads(run('--format', 'json', '--only-certain', '--stdin', '--stdin-name', 'C.java', stdin=src)[1])['findings'], [])
+        code, out = run('--format', 'github', '--stdin', '--stdin-name', 'Bozuk.java', stdin='class A { void f() { ')
+        self.assertIn('::notice file=Bozuk.java,line=1', out)
 
     def test_missing_node(self):
         code, out = run('--format', 'json', '--node', '/yok/node', str(root / 'examples' / 'yavas_kod.js'))

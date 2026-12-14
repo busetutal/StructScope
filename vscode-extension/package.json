@@ -1,8 +1,8 @@
 {
   "name": "structscope",
   "displayName": "StructScope",
-  "description": "Python, JavaScript ve TypeScript kodunda yavaş veri yapısı ve algoritma kalıplarını editörde işaretler. Kodu çalıştırmaz, değiştirmez.",
-  "version": "0.2.0",
+  "description": "Python, JavaScript, TypeScript ve Java kodunda yavaş veri yapısı ve algoritma kalıplarını editörde işaretler. Kodu çalıştırmaz, değiştirmez.",
+  "version": "0.3.0",
   "publisher": "busetutal",
   "repository": {
     "type": "git",
@@ -20,6 +20,7 @@
     "python",
     "javascript",
     "typescript",
+    "java",
     "performance",
     "data structures",
     "big-o",
@@ -31,7 +32,8 @@
     "onLanguage:javascript",
     "onLanguage:javascriptreact",
     "onLanguage:typescript",
-    "onLanguage:typescriptreact"
+    "onLanguage:typescriptreact",
+    "onLanguage:java"
   ],
   "main": "./extension.js",
   "contributes": {
@@ -60,12 +62,12 @@
         "structscope.scanOnSave": {
           "type": "boolean",
           "default": true,
-          "description": "Python/JavaScript/TypeScript dosyası kaydedilince tara."
+          "description": "Desteklenen bir dosya (Python, JavaScript/TypeScript, Java) kaydedilince tara."
         },
         "structscope.scanOnOpen": {
           "type": "boolean",
           "default": true,
-          "description": "Python/JavaScript/TypeScript dosyası açılınca tara."
+          "description": "Desteklenen bir dosya (Python, JavaScript/TypeScript, Java) açılınca tara."
         },
         "structscope.severity": {
           "type": "string",
@@ -81,6 +83,11 @@
           "type": "boolean",
           "default": true,
           "description": "JavaScript ve TypeScript dosyalarını da tara (Python gerekmez)."
+        },
+        "structscope.java": {
+          "type": "boolean",
+          "default": true,
+          "description": "Java dosyalarını da tara (Python veya JDK gerekmez)."
         }
       }
     }

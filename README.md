@@ -2,7 +2,7 @@
 
 **Doğru veri yapısı. Ölçülmüş bir karar.**
 
-StructScope, bir Python fonksiyonundaki veri yapısı tercihlerini AST ile inceleyen, daha hızlı bir alternatif öneren ve bu öneriyi **önce davranış testleriyle doğrulayıp sonra gerçekten ölçen** bir tarayıcı uygulamasıdır. Python, Pyodide ile tarayıcının içinde çalışır; sunucu ya da kurulum gerekmez. **JavaScript** fonksiyonları da aynı şekilde tarayıcıda çalıştırılıp ölçülür; TypeScript ve çalıştırılamayan kodlar statik olarak incelenir.
+StructScope, bir Python fonksiyonundaki veri yapısı tercihlerini AST ile inceleyen, daha hızlı bir alternatif öneren ve bu öneriyi **önce davranış testleriyle doğrulayıp sonra gerçekten ölçen** bir tarayıcı uygulamasıdır. Python, Pyodide ile tarayıcının içinde çalışır; sunucu ya da kurulum gerekmez. **JavaScript** fonksiyonları da aynı şekilde tarayıcıda çalıştırılıp ölçülür; TypeScript ve çalıştırılamayan kodlar statik olarak incelenir. **Java** kodu derlenmeden okunur ve koleksiyon seçimleri için kesin/olası öneriler verilir.
 
 > **Canlı demo:** [busetutal.github.io/StructScope](https://busetutal.github.io/StructScope/) · İlk açılışta Python motoru (Pyodide) indirildiği için birkaç saniye sürebilir.
 
@@ -52,6 +52,7 @@ Her öneri için:
 14. **Problem seti:** mülakat tarzı 8 problem (tekrar kontrolü, kayıp sayı, kesişim, çoğunluk elemanı, kayan pencere, akan medyan, halat birleştirme, hedef toplamlı çift). Her biri çalışan ama yavaş bir ilk çözümle gelir; StructScope darboğazı bulur, hızlı sürümün aynı sonucu verdiğini test eder ve farkı ölçer (ör. halat probleminde `heapq` ile n = 3.000'de ~80 kat).
 15. **Öğrenme modu:** 10 soruluk, her cevaptan sonra nedenini açıklayan test. Yanlış cevaplanan sorular tekrar edilebilir; en iyi skor yalnızca tarayıcıda tutulur.
 16. **JavaScript desteği:** dil seçicide JavaScript seçildiğinde kod Acorn ile ayrıştırılır. Tek fonksiyonluk kodda güvenli kalıplar için alternatif sürüm üretilir; ikisi de tarayıcıda çalıştırılır, 13 testte dönüş değeri, girdinin son hâli, hata ve `console` çıktısı karşılaştırılır, sonra JIT ısınmasından sonra süreleri ölçülür (grafik, büyüme tahmini, kazanan haritası, maliyet tahmini Python'daki gibi). Test girdisi boşsa parametrelerin nasıl kullanıldığına bakılarak örnek girdi (nesne dizisi, sözlük, sayı listesi) tahmin edilir. TypeScript ve DOM/fetch/import kullanan kod statik incelenir. `find`/`filter` ile döngüde anahtar arama (→ `Map`), `includes`/`indexOf` (→ `Set`), `filter(...).length` ile sayım, `shift`/`unshift`, döngüde ve `reduce` içinde spread/concat ile kopyalama, iç içe döngüde çift arama, döngüde sıralama ve `Math.max(...dizi)` yakalanır. Paylaşım bağlantısı dili de taşır.
+18. **Java desteği (statik):** dil seçicide Java seçildiğinde kod derlenmeden, StructScope'un kendi Java okuyucusuyla (bağımlılıksız; sınıf, metot, döngü, lambda ve tür bildirimlerini tanır) incelenir. Yakalanan kalıplar: döngüde `List.contains`/`indexOf` (→ `HashSet`/`HashMap`), `stream().filter(...).findFirst()`, `anyMatch` veya iç içe döngüyle anahtar arama (→ `HashMap`), `Collections.frequency` ve `filter(...).count()` ile sayım (→ `HashMap.merge`), `ArrayList.remove(0)`/`add(0, x)` (→ `ArrayDeque`), `LinkedList.get(i)` (→ iterator/`ArrayList`), döngüde `String +=` (→ `StringBuilder`), liste argümanlı `removeAll`/`retainAll` (→ `HashSet`), ekle-sırala (→ `binarySearch`/`PriorityQueue`), döngüde sıralama ve `Collections.max/min`, iç içe döngüde çift arama. Java türleri bildirdiği için alıcının türü kodda görünen bulgular **kesin**, türü dosyadan görülemeyenler (ör. `Collection<T>` parametresi) **olası** diye işaretlenir. Java tarayıcıda derlenip çalıştırılamadığı için hız, bellek ve davranış ölçülmez; arayüz bunu açıkça yazar. Okuyucu 5 açık kaynak projenin (TheAlgorithms/Java, Apache Commons Lang, Gson, jsoup, Spring PetClinic) 2.867 Java dosyasında hatasız çalıştı (toplam ~3 sn).
 17. **Topluluk donanım karşılaştırması:** herkesin tarayıcısında aynı altı sabit Python testi çalışır ve referans makineye göre bir puan hesaplanır. Sonuç, kişi isterse önceden doldurulmuş bir GitHub kaydıyla (issue) paylaşılır; sayfa bu herkese açık kayıtları GitHub API'den okuyup sıralama gösterir. Sunucu yoktur, puan sayfada süreleri kullanarak yeniden hesaplanır ve geçersiz kayıtlar elenir.
 
 ## Ekran görüntüleri
@@ -67,6 +68,10 @@ Her öneri için:
 **JavaScript.** API cevaplarını birleştirirken döngüde `find` kullanmak, gerçek projelerdeki en yaygın yavaşlıklardan biridir.
 
 ![JavaScript statik analizi: find ile döngüde arama ve Map ile tek geçişli öneri](docs/img/javascript.png)
+
+**Java.** Servis katmanında her sipariş için kullanıcı listesini `stream().filter(...).findFirst()` ile aramak; tür bildirimi okunduğu için bulgu kesin.
+
+![Java statik analizi: stream filter ile döngüde anahtar arama, kesin rozeti ve HashMap ile tek geçişli öneri](docs/img/java.png)
 
 **Örnek galerisi.** Her kalıp için açıklamalı, tek tıkla yüklenen örnekler.
 
@@ -120,7 +125,7 @@ Her öneri için:
 
 ## Geliştirici araçları
 
-Tarayıcıdaki statik analiz üç yerde daha kullanılabilir: Python dosyaları için yalnızca Python 3.9+, JavaScript/TypeScript dosyaları için Node.js gerekir. Üçü de yalnızca uyarır; kodu çalıştırmaz ve değiştirmez.
+Tarayıcıdaki statik analiz üç yerde daha kullanılabilir: Python dosyaları için yalnızca Python 3.9+, JavaScript/TypeScript ve Java dosyaları için Node.js gerekir (JDK gerekmez). Üçü de yalnızca uyarır; kodu çalıştırmaz ve değiştirmez.
 
 ### Komut satırı
 
@@ -130,12 +135,13 @@ python python/structscope_cli.py --format json src/           # JSON
 python python/structscope_cli.py --format github src/         # GitHub Actions uyarıları
 python python/structscope_cli.py --fail-on-findings --exclude "tests/*" .
 python python/structscope_cli.py --lang javascript web/        # yalnızca .js/.ts dosyaları
+python python/structscope_cli.py --lang java src/main/java/    # yalnızca .java dosyaları
 python python/structscope_cli.py --only-certain src/          # yalnızca türü kesin liste olan aramalar
 ```
 
-`.js`, `.mjs`, `.cjs`, `.jsx`, `.ts`, `.tsx` dosyaları da taranır (`.min.js` ve `.d.ts` atlanır). Bunun için Node.js gerekir; `node` PATH'te değilse `--node` ile yolu verilir. Node bulunamazsa Python dosyaları yine taranır, JavaScript dosyaları "taranamadı" notuyla raporlanır.
+`.js`, `.mjs`, `.cjs`, `.jsx`, `.ts`, `.tsx` ve `.java` dosyaları da taranır (`.min.js` ve `.d.ts` atlanır). Python dışındaki bütün diller tek bir Node.js sürecinde [`scanners/index.js`](scanners/index.js) ile taranır; `node` PATH'te değilse `--node` ile yolu verilir. Node bulunamazsa Python dosyaları yine taranır, diğerleri "taranamadı" notuyla raporlanır.
 
-Her bulgunun `certain` alanı vardır. Bir değişkenin liste olduğu koddan kanıtlanabiliyorsa (`x = []`, `list(...)`, `sorted(...)`, `list[int]` annotasyonu, `self.x = []`) bulgu **kesin** sayılır. Türü çıkarılamayan parametrelerde bulgu **olası** olarak işaretlenir ve metin çıktısında bu belirtilir.
+Her bulgunun `certain` alanı vardır. Bir değişkenin liste olduğu koddan kanıtlanabiliyorsa (`x = []`, `list(...)`, `sorted(...)`, `list[int]` annotasyonu, `self.x = []`) bulgu **kesin** sayılır. Türü çıkarılamayan parametrelerde bulgu **olası** olarak işaretlenir ve metin çıktısında bu belirtilir. Java'da tür bildirimi okunur: `List<T>`, `ArrayList<T>`, `ArrayDeque<T>` gibi alıcılar kesin; `Collection<T>` veya bildirimi dosyada olmayan alanlar olasıdır ve `note` alanı nedenini yazar.
 
 Örnek çıktı ([examples/yavas_kod.py](examples/yavas_kod.py)):
 
@@ -197,18 +203,18 @@ jobs:
 | `paths` | boş | Taranacak dosya/klasörler. Boşsa PR'da değişen dosyalar, diğer olaylarda bütün depo. |
 | `exclude` | boş | Atlanacak kalıplar, satır başına bir tane. |
 | `fail-on-findings` | `false` | Öneri bulunursa adımı başarısız yap. |
-| `languages` | `all` | `all`, `python` veya `javascript` (TypeScript dahil). |
+| `languages` | `all` | `all`, `python`, `javascript` (TypeScript dahil) veya `java`. |
 
 Çıktı: `findings` (öneri sayısı). Bu depo, Action'ı her PR'da kendi örnek dosyası üzerinde dener (`.github/workflows/structscope.yml`).
 
 ### VS Code eklentisi
 
-[`vscode-extension/`](vscode-extension/) klasöründe. Python, JavaScript ve TypeScript dosyalarını açılınca ve kaydedilince tarar (JavaScript/TypeScript için Python gerekmez); bulgular editörde dalgalı çizgi, "Problems" panelinde uyarı olarak görünür ve üzerine gelince önerilen taslak gösterilir.
+[`vscode-extension/`](vscode-extension/) klasöründe. Python, JavaScript, TypeScript ve Java dosyalarını açılınca ve kaydedilince tarar (JavaScript/TypeScript ve Java için Python gerekmez); bulgular editörde dalgalı çizgi, "Problems" panelinde uyarı olarak görünür ve üzerine gelince önerilen taslak gösterilir.
 
 ```bash
 cd vscode-extension
-npm run package                                  # structscope-0.2.0.vsix
-code --install-extension structscope-0.2.0.vsix
+npm run package                                  # structscope-0.3.0.vsix
+code --install-extension structscope-0.3.0.vsix
 ```
 
 Paketlenmiş `.vsix`, her PR'da GitHub Actions çıktısı (artifact) olarak da üretilir.
@@ -289,7 +295,7 @@ Zaman makinesinin varsayılan değerleri bu repodaki [`examples/zaman_makinesi/s
 
 ## Yol haritası
 
-- **Her dilde destek:** Python'un yanında JavaScript, TypeScript, Java, C#, C++ ve Go. Mimari hazır: her dil aynı JSON protokolünü konuşan bir çekirdek ve bir çalışma ortamı ekler; ikinci dil eklendiğinde dil seçici kendiliğinden görünür. Ayrıntılar: [docs/MIMARI.md](docs/MIMARI.md). Şu an Python ve JavaScript (ölçüm + statik) ile TypeScript (statik) hazır.
+- **Her dilde destek:** Python ve JavaScript (ölçüm + statik), TypeScript ve Java (statik) hazır. Sıradakiler: C, C++, C#, Go; ardından Rust, PHP, Ruby, Kotlin, Swift. Her dil aynı JSON protokolünü konuşan bir çekirdek ekler; statik dillerde bu, tek satırlık bir çalışma ortamı kaydı ve [`scanners/index.js`](scanners/index.js) içinde bir satırdır. Ayrıntılar: [docs/MIMARI.md](docs/MIMARI.md).
 - Ayrıntılı teknik adımlar aşağıdaki **Sonraki ürün adımları** bölümünde.
 
 ## Teknoloji
@@ -366,6 +372,7 @@ node tests/test_logic.js
 node tests/test_engine.js
 node tests/test_js_core.js
 node tests/test_js_run.js
+node tests/test_java_core.js
 node tests/test_lab.js
 cd vscode-extension && npm test
 ```
@@ -385,6 +392,10 @@ Python testleri analiz/doğrulama/ölçüm motorunu yerel CPython'da kontrol ede
 - `examples/zaman_makinesi/stok.py`: performans zaman makinesinin demo dosyası (commit geçmişiyle birlikte).
 - `javascript/core.js`: JavaScript çekirdeği (Acorn ile analiz, alternatif üretme, davranış testi ve ölçüm; Python çekirdeğiyle aynı JSON protokolü).
 - `javascript/scan.js`: komut satırı ve VS Code eklentisi için JavaScript/TypeScript tarayıcısı.
+- `java/core.js`: Java çekirdeği (bağımlılıksız Java okuyucusu: belirteçler, sınıf/metot/döngü/lambda yapısı, tür bildirimleri; yalnızca statik analiz).
+- `java/scan.js`: komut satırı ve VS Code eklentisi için Java tarayıcısı.
+- `scanners/index.js`: Python dışındaki bütün diller için tek tarayıcı girişi (CLI, Action ve VS Code eklentisi bunu kullanır).
+- `js/examples_java.js`: Java örnekleri.
 - `javascript/vendor/parsers.js`: Acorn ve TypeScript eklentisinin tek dosyalık paketi (MIT, lisanslar `LICENSES.md`).
 - `js/examples_js.js`, `js/problems.js`: JavaScript örnekleri ve problem seti.
 - `js/quiz.js`: öğrenme modu soruları ve puanlama.
@@ -392,7 +403,7 @@ Python testleri analiz/doğrulama/ölçüm motorunu yerel CPython'da kontrol ede
 - `docs/MIMARI.md`: dil bağımsız protokol ve yeni dil ekleme adımları.
 - `python/structscope_cli.py`: komut satırı tarayıcısı (metin, JSON, GitHub uyarıları, Markdown özet).
 - `action.yml`: GitHub Action tanımı.
-- `vscode-extension/`: VS Code eklentisi (analizcileri paketlerken `python/` ve `javascript/` klasörlerinden kopyalar).
+- `vscode-extension/`: VS Code eklentisi (analizcileri paketlerken `python/`, `javascript/`, `java/` ve `scanners/` klasörlerinden kopyalar).
 - `examples/yavas_kod.py`: araçların yakaladığı kalıpları gösteren örnek dosya.
 - `tests/fixtures/`: gerçek hayattan etkileşimli program örneği (statik mod testi).
 - `serve.py`, `Baslat.cmd`: yerel başlatma.

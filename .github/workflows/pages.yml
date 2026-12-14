@@ -30,6 +30,7 @@ jobs:
       - run: node tests/test_engine.js
       - run: node tests/test_js_core.js
       - run: node tests/test_js_run.js
+      - run: node tests/test_java_core.js
 
   deploy:
     needs: test

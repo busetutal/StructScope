@@ -28,7 +28,7 @@ assert.deepEqual(lineDiff('a','a\nb').map(d=>d.type),['same','add']);
 for(const kind of Object.keys(META)) {
   const t=explain({kind,name:'veri',lineNos:[3,7],inLoop:true,attrs:['x']});
   assert.ok(t.includes('satır 3, 7'),kind);
-  assert.ok(t.includes('döngünün içinde')||t.includes('döngü')&&(META[kind].algo||kind.startsWith('js_'))||kind==='numpy'||kind==='strjoin',kind);
+  assert.ok(t.includes('döngünün içinde')||t.includes('döngü')&&(META[kind].algo||kind.startsWith('js_')||kind.startsWith('java_'))||kind==='numpy'||kind==='strjoin'||kind==='java_removeall',kind);
 }
 // Algorithm patterns explain the specific variant
 assert.ok(explain({kind:'nestedpair',variant:'sum',name:'a',lineNos:[2,3]}).includes('hedef - x'));
@@ -39,7 +39,11 @@ for(const k of ['nestedpair','sortinloop','aggloop']) assert.ok(META[k].algo&&ME
 // Errors and languages
 assert.equal(cleanError('Traceback (most recent call last):\n  File "x", line 1\nValueError: bozuk'),'Beklenmeyen bir hata oluştu: ValueError: bozuk');
 assert.equal(cleanError('tek satır'),'tek satır');
-assert.deepEqual(readyLanguages().map(l=>l.id),['python','javascript']);
+assert.deepEqual(readyLanguages().map(l=>l.id),['python','javascript','java']);
+assert.ok(LANGUAGES.java.staticOnly && LANGUAGES.java.runtime==='javastatic' && LANGUAGES.java.placeholder && LANGUAGES.java.runNote);
+// Java explanations name the receiver's declared type and the reason a finding is only possible
+assert.ok(explain({kind:'java_contains',name:'a',lineNos:[3],recvType:'List<String>',lang:'java'}).includes('List<String>'));
+assert.ok(explain({kind:'aggloop',func:'max',name:'a',lineNos:[4],lang:'java'}).includes('döngüden önce'));
 assert.ok(!LANGUAGES.javascript.staticOnly && LANGUAGES.javascript.runtime==='acornjs' && LANGUAGES.javascript.inputHint);
 assert.equal(LANGUAGES.python.runtime,'pyodide');
 // Growth uses repeated inner calls: tiny per-call times count when the timed sample is long enough

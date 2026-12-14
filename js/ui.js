@@ -35,13 +35,17 @@ function renderCards() {
   let head='';
   if(A.mode==='static' && A.lang==='javascript') {
     head=`<section class="card static-banner"><h2>${A.dialect==='ts'?'TypeScript':'JavaScript'} · statik analiz</h2><p>${richText(A.modeReason)}</p><p class="mut">Kod çalıştırılmadı; ${A.P.functions} fonksiyon ve ${A.P.classes} sınıf okunarak yavaş kalıplar arandı.</p>${A.findings.length?'':'<div class="msg">Belirgin bir sorun bulunamadı. Aranan kalıplar: döngüde includes/indexOf, find/filter ile anahtar arama, filter(...).length ile sayım, shift/unshift, döngüde spread/concat ile kopyalama, iç içe döngüde çift arama, döngüde sıralama ve Math.max/min(...dizi). Bu, kodun en iyi hâlinde olduğu anlamına gelmez.</div>'}</section>`;
+  } else if(A.mode==='static' && A.lang==='java') {
+    const possible=A.findings.filter(f=>f.certain===false).length;
+    head=`<section class="card static-banner"><h2>Java · statik analiz</h2><p>${richText(A.modeReason)}</p><p class="mut">Kod derlenmedi ve çalıştırılmadı; ${A.P.functions} metot ve ${A.P.classes} sınıf okunarak yavaş kalıplar arandı.${A.findings.length?` ${A.findings.length-possible} kesin, ${possible} olası bulgu.`:''}</p>${A.findings.length?'':'<div class="msg">Belirgin bir sorun bulunamadı. Aranan kalıplar: döngüde List.contains/indexOf, stream filter/anyMatch veya iç içe döngüyle anahtar arama, Collections.frequency ve filter().count() ile sayım, ArrayList remove(0)/add(0, x), LinkedList.get(i), döngüde String +=, liste argümanlı removeAll/retainAll, ekle-sırala, döngüde sıralama, Collections.max/min ve iç içe döngüde çift arama. Bu, kodun en iyi hâlinde olduğu anlamına gelmez.</div>'}</section>`;
   } else if(A.mode==='static') {
     head=`<section class="card static-banner"><h2>Statik analiz modu</h2><p>${richText(A.modeReason)}</p><p class="mut">Kod çalıştırılmadı; ${A.P.functions} fonksiyon/metot ve ${A.P.classes} sınıf okunarak yavaş veri yapısı kalıpları arandı. Hız ölçümü, davranış testi ve satır izi için tek bir fonksiyonu (1–3 parametreli, input() kullanmayan) ayrıca yapıştırabilirsin.</p>${A.findings.length?'':'<div class="msg">Belirgin bir veri yapısı sorunu bulunamadı. Aranan kalıplar: döngüde liste üyeliği, pop(0), count/index, ekle-sırala, min+remove, döngüde metin birleştirme, sayısal döngüler, iç içe döngüde çift arama, döngüde sıralama ve döngüde tekrar hesaplanan min/max/sum. Bu, kodun en iyi hâlinde olduğu anlamına gelmez.</div>'}</section>`;
   }
   $('out').innerHTML=head+labCardHTML()+A.findings.map(f=>{
     const M=META[f.kind];
     return `<section class="card" id="card-${f.id}"><div class="section-head"><h2>${esc(M.title)} <span class="mut">→ ${M.altName}</span></h2><span class="tag">satır ${f.lineNos.join(', ')}</span></div>
-      <p class="mut">${esc(M.cx.join(' → '))}${M.algo?' · <span class="badge warn">algoritma önerisi</span>':f.static?' · <span class="badge warn">statik öneri</span>':''}</p>
+      <p class="mut">${esc(M.cx.join(' → '))}${M.algo?' · <span class="badge warn">algoritma önerisi</span>':f.static?' · <span class="badge warn">statik öneri</span>':''}${f.certain===false||f.confidence==='olasi'?' · <span class="badge warn" title="Türü koddan kesin olarak çıkarılamadı">olası</span>':f.lang==='java'&&!M.algo?' · <span class="badge ok" title="Alıcının türü kodda bildirilmiş">kesin</span>':''}</p>
+      ${f.typeNote?`<p class="mut">${richText(f.typeNote)}</p>`:''}
       <div class="why"><b>Neden?</b> ${richText(explain(f))}</div>
       ${cardBody(f)}
       <details><summary>Genel bilgi, varsayımlar ve kontrol listesi</summary><p>${esc(M.why)}</p><ul>${M.caveats.map(c=>'<li>'+esc(c)+'</li>').join('')}</ul></details><div id="res-${f.id}"></div><div id="anim-${f.id}"></div></section>`;
@@ -345,12 +349,12 @@ async function openShared(token) {
   S={...d,shared:true,complete:true,log:false,environment:d.environment||{}};
   $('code').value=d.src; if(d.custom) $('input').value=JSON.stringify(d.custom);
   renderCards();
-  $('out').insertAdjacentHTML('afterbegin',`<section class="card shared-banner"><h2>Paylaşılan rapor</h2><p>${esc(new Date(d.date).toLocaleString('tr-TR'))} tarihinde başka bir cihazda ölçüldü${d.environment?.python?' (Python '+esc(d.environment.python)+')':''}. Sonuçlar o cihaza aittir. Kod yukarıya yüklendi; kendi cihazında yeniden ölçmek için "Analiz et ve ölç"e bas.</p></section>`);
+  $('out').insertAdjacentHTML('afterbegin',`<section class="card shared-banner"><h2>Paylaşılan rapor</h2><p>${esc(new Date(d.date).toLocaleString('tr-TR'))} ${d.A.mode==='static'?' tarihinde statik olarak incelendi. Kod yukarıya yüklendi; yeniden incelemek için "Analiz et"e bas.':` tarihinde başka bir cihazda ölçüldü${d.environment?.python?' (Python '+esc(d.environment.python)+')':''}. Sonuçlar o cihaza aittir. Kod yukarıya yüklendi; kendi cihazında yeniden ölçmek için "Analiz et ve ölç"e bas.`}</p></section>`);
   S.A.findings.forEach(renderResult); renderReport();
   setStatus('Paylaşılan rapor gösteriliyor.');
 }
 function reportText() {
-  const lines=['StructScope v2 — Deney raporu',S.date,`Durum: ${S.complete?'Tamamlandı':'Kısmi / durduruldu'}`,(S.A.lang==='javascript'?`JavaScript (${S.A.mode==='static'?'statik, ':''}${S.environment.runtime||'Acorn'}${S.A.mode==='run'&&S.environment.engine?', '+S.environment.engine:''})`:`Python: ${S.environment.python}`),`İş yükü: ${S.queries}`,`Girdi: ${JSON.stringify(S.custom)}`,''];
+  const lines=['StructScope v2 — Deney raporu',S.date,`Durum: ${S.complete?'Tamamlandı':'Kısmi / durduruldu'}`,(S.A.lang==='java'?`Java (statik, ${S.environment.runtime||'StructScope Java ayrıştırıcısı'})`:S.A.lang==='javascript'?`JavaScript (${S.A.mode==='static'?'statik, ':''}${S.environment.runtime||'Acorn'}${S.A.mode==='run'&&S.environment.engine?', '+S.environment.engine:''})`:`Python: ${S.environment.python}`),`İş yükü: ${S.queries}`,`Girdi: ${JSON.stringify(S.custom)}`,''];
   if(S.A.mode==='static') lines.push('Statik analiz modu: '+S.A.modeReason,'');
   for(const f of S.A.findings) {
     lines.push(`${META[f.kind].title} → ${META[f.kind].altName} (satır ${f.lineNos.join(', ')})`);

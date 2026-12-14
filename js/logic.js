@@ -56,7 +56,38 @@ const META = {
     caveats:['Veri değişirse sayımlar yeniden hesaplanmalıdır.']},
   js_spread: {title:'Döngüde kopyalayarak büyütme',altName:'push / yerinde güncelleme',cx:['O(n²) kopyalama','O(n)'],
     why:'`[...dizi, x]`, `{...nesne, k: v}` ve concat her seferinde bütün içeriği yeni bir diziye/nesneye kopyalar. Döngüde ya da reduce içinde kullanıldığında toplam kopyalama karesel büyür. Aynı sonuç push veya doğrudan atama ile doğrusal sürede elde edilir.',
-    caveats:['Değişmezlik (immutability) bilinçli olarak isteniyorsa, ör. React state güncellemesi, kopyalama gerekli olabilir; o durumda döngünün dışında tek bir kopya yeterlidir.']}
+    caveats:['Değişmezlik (immutability) bilinçli olarak isteniyorsa, ör. React state güncellemesi, kopyalama gerekli olabilir; o durumda döngünün dışında tek bir kopya yeterlidir.']},
+  // Java (static suggestions)
+  java_contains: {title:'Döngüde liste araması',altName:'HashSet',cx:['O(n) / arama','Ortalama O(1) / arama'],
+    why:'List.contains ve indexOf (ArrayList, LinkedList ve diğer bütün List sınıflarında) elemanları baştan sona equals ile karşılaştırır. Aynı listede döngü içinde tekrar tekrar aranıyorsa, liste bir kez HashSet\'e kopyalanır ve her arama ortalama sabit zamanda yapılır. ArrayDeque ve PriorityQueue.contains da doğrusaldır.',
+    caveats:['Elemanların hashCode ve equals metotları tutarlı olmalı (String, Integer, record ve enum için zaten öyledir).','Liste döngüde değişiyorsa HashSet de aynı anda güncellenmelidir.','Çok küçük listelerde (ör. 5–10 eleman) fark ölçülemeyecek kadar küçüktür.']},
+  java_indexof: {title:'Döngüde konum arama',altName:'HashMap (değer → konum)',cx:['O(n) / arama','Ortalama O(1) / arama'],
+    why:'List.indexOf her çağrıda listeyi baştan tarar. Değer → ilk konum eşlemesi bir kez HashMap\'e yazılırsa (putIfAbsent ilk konumu korur) her arama ortalama sabit zamandır.',
+    caveats:['Bulunamayan değerlerde -1 için getOrDefault(x, -1) kullanılmalı.','Liste döngüde değişiyorsa konumlar da değişir; HashMap güncellenmelidir.']},
+  java_remove0: {title:'ArrayList başından çıkarma',altName:'ArrayDeque',cx:['O(n) / çıkarma','O(1) / çıkarma'],
+    why:'ArrayList.remove(0) kalan bütün elemanları bir sola kaydırır (System.arraycopy). Kuyruk gibi kullanılan listelerde (ör. BFS) ArrayDeque.pollFirst() kaydırma yapmadan sabit zamanda çıkarır.',
+    caveats:['ArrayDeque null eleman kabul etmez.','Listede indeksle erişim (get(i)) de gerekiyorsa ArrayDeque bunu desteklemez; okuma konumu tutmak bir seçenektir.','Değişkenin türü List olarak bildirilmiş ve LinkedList ise remove(0) zaten O(1)\'dir; bu durumda bulgu olası olarak işaretlenir.']},
+  java_add0: {title:'ArrayList başına ekleme',altName:'ArrayDeque.addFirst',cx:['O(n) / ekleme','O(1) / ekleme'],
+    why:'ArrayList.add(0, x) her eklemede bütün elemanları bir sağa kaydırır. ArrayDeque.addFirst sabit zamandır; sıra ancak sonda gerekiyorsa sona ekleyip bir kez Collections.reverse çağırmak da doğrusaldır.',
+    caveats:['ArrayDeque indeksle erişim sunmaz.','Döngü sırasında listenin sırası okunuyorsa ters çevirme sona bırakılamaz.']},
+  java_linkedget: {title:'LinkedList üzerinde get(i)',altName:'iterator / ArrayList',cx:['O(n) / erişim → O(n²) döngü','O(1) / erişim'],
+    why:'LinkedList bağlı listedir: get(i) i. elemana ulaşmak için baştan (veya sondan) düğüm düğüm yürür. for (int i…) get(i) döngüsü bu yüzden karesel sürer. Sırayla gezmek için for-each (iterator) her adımı sabit zamanda yapar; rastgele erişim gerekiyorsa ArrayList kullanılmalıdır.',
+    caveats:['LinkedList baştan/sondan ekleme-çıkarma için seçildiyse ArrayDeque çoğu zaman yine daha hızlıdır.']},
+  java_lookup: {title:'Döngüde anahtarla arama',altName:'HashMap (anahtar → kayıt)',cx:['O(n × m)','O(n + m)'],
+    why:'stream().filter(...).findFirst(), anyMatch veya iç içe for döngüsüyle bir listede anahtar aramak her seferinde listeyi baştan tarar. İki listeyi anahtarla eşleştirirken (ör. siparişlere kullanıcı eklemek) kayıtlar bir kez HashMap\'e yazılırsa her eşleştirme ortalama sabit zamandır. Bu, gerçek projelerdeki en yaygın yavaşlık kaynaklarından biridir.',
+    caveats:['Aynı anahtara sahip birden çok kayıt varsa findFirst ilk kaydı döndürür; putIfAbsent ilk kaydı korur.','Anahtar türünün equals/hashCode metotları tutarlı olmalı. int anahtarlar Integer olarak kutulanır.']},
+  java_count: {title:'Döngüde tekrar tekrar sayma',altName:'HashMap ile sayım (merge)',cx:['O(n × k)','O(n + k)'],
+    why:'Collections.frequency, stream().filter(...).count() veya iç döngüde sayaç artırmak her çağrıda bütün listeyi gezer. Bütün sayımlar tek geçişte map.merge(anahtar, 1, Integer::sum) ile bir HashMap\'e yazılabilir.',
+    caveats:['Veri değişirse sayımlar yeniden hesaplanmalıdır.']},
+  java_strconcat: {title:'Döngüde String birleştirme',altName:'StringBuilder',cx:['O(n²) kopyalama','O(n)'],
+    why:'String değişmezdir: s += x her turda yeni bir String oluşturup eski metnin tamamını kopyalar. Döngüde toplam kopyalama karesel büyür. StringBuilder.append metni yerinde büyütür; sonda bir kez toString() çağrılır. (Derleyici += işlemini satır içinde optimize eder ama döngü boyunca biriktiremez.)',
+    caveats:['Birkaç turluk kısa döngülerde fark önemsizdir.','Ayraçla birleştirme için String.join veya Collectors.joining da kullanılabilir.']},
+  java_removeall: {title:'removeAll/retainAll ile liste',altName:'HashSet argüman',cx:['O(n × m)','O(n + m)'],
+    why:'ArrayList.removeAll(b) ve retainAll(b), listedeki her eleman için b.contains(...) çağırır. b bir List ise her çağrı b\'yi baştan tarar ve toplam iş n × m olur. Argümanı new HashSet<>(b) olarak vermek her aramayı ortalama sabit zamana indirir.',
+    caveats:['Elemanların equals/hashCode metotları tutarlı olmalı.','Çok küçük b listelerinde HashSet kurmanın maliyeti kazançtan büyük olabilir.']},
+  java_addsort: {title:'Ekle ve yeniden sırala',altName:'binarySearch ile yerine ekle / PriorityQueue',cx:['O(n log n) / ekleme','O(log n) arama + O(n) kaydırma'],
+    why:'Her eklemeden sonra listeyi baştan sıralamak (Collections.sort) her turda O(n log n) iş yapar. Liste zaten sıralı olduğu için Collections.binarySearch ile yeni elemanın yeri bulunup oraya eklenebilir. Yalnızca en küçük/en büyük eleman okunuyorsa PriorityQueue, tekrarsız sıralı küme gerekiyorsa TreeSet daha uygundur.',
+    caveats:['binarySearch karşılaştırıcısı sort ile aynı olmalıdır.','Bu bir yapı önerisidir; kod otomatik değiştirilmez.']}
 };
 
 // Finding-specific "why" text: names the variable, the lines and why it matters here.
@@ -77,7 +108,8 @@ function explain(f) {
     case 'strjoin': return `${where}${lines}: ${n} metni döngüde += ile büyütülüyor. Parçaları listede toplayıp sonda birleştirmek daha az kopyalama yapar.`;
     case 'nestedpair': return `${where}${lines}: ${n} üzerinde iç içe iki döngü var; her eleman diğer elemanlarla tek tek karşılaştırılıyor (yaklaşık n² deneme).${f.variant==='sum' ? ' İki elemanın toplamı bir hedefle karşılaştırılıyor: görülen değerleri sözlükte tutup her eleman için `hedef - x` değerine bakmak tek geçişte aynı çiftleri bulur.' : f.variant==='equal' ? ' Elemanlar eşitlik için karşılaştırılıyor: görülen değerleri bir kümede tutmak tekrarları tek geçişte bulur.' : ' Ne arandığına göre sözlük/küme ile tek geçiş ya da sıralayıp iki işaretçi yöntemi çoğu zaman yeterlidir.'}`;
     case 'sortinloop': return `${where}${lines}: ${n} döngünün her turunda yeniden sıralanıyor. Veri turlar arasında değişmiyorsa sıralamayı döngüden önce bir kez yapmak yeterlidir.`;
-    case 'aggloop': if (f.lang === 'javascript') return `${where}${lines}: ${f.func === 'reduce' ? n + '.reduce(...)' : '`Math.' + f.func + '(...' + f.name + ')`'} döngünün her turunda yeniden hesaplanıyor ve her seferinde ${n} baştan sona taranıyor. ${n} döngüde değişmediği için sonuç hep aynı; döngüden önce bir kez hesapla.`;
+    case 'aggloop': if (f.lang === 'java') return `${where}${lines}: ${n} için ${f.func || 'max/min'} değeri döngünün her turunda yeniden hesaplanıyor ve her seferinde ${n} baştan sona taranıyor. ${n} döngüde değişmediği için sonuç hep aynı; döngüden önce bir kez hesaplayıp bir değişkende tut.`;
+      if (f.lang === 'javascript') return `${where}${lines}: ${f.func === 'reduce' ? n + '.reduce(...)' : '`Math.' + f.func + '(...' + f.name + ')`'} döngünün her turunda yeniden hesaplanıyor ve her seferinde ${n} baştan sona taranıyor. ${n} döngüde değişmediği için sonuç hep aynı; döngüden önce bir kez hesapla.`;
       return `${where}${lines}: ${f.func || 'min/max/sum'}(${f.name}) döngünün her turunda yeniden hesaplanıyor ve her seferinde ${n} baştan sona taranıyor. ${n} döngüde değişmediği için sonuç hep aynı; döngüden önce bir kez hesapla.`;
     case 'js_includes': return `${where}${lines}: ${n} içinde döngünün her turunda includes/indexOf ile arama yapılıyor. ${n} bir dizi ise her arama elemanları baştan sona tarar. Döngüden önce bir kez Set'e çevirmek her aramayı ortalama sabit zamana indirir.`;
     case 'js_indexof': return `${where}${lines}: ${n}.indexOf(...) döngünün her turunda diziyi baştan tarıyor. Değer → konum eşlemesi bir kez Map'e yazılırsa her arama ortalama sabit zamandır.`;
@@ -86,6 +118,16 @@ function explain(f) {
     case 'js_lookup': return `${where}${lines}: döngünün her turunda ${n}.${f.method || 'find'}(...) ile aynı dizide anahtar aranıyor; her arama diziyi baştan tarar. Kayıtları bir kez anahtara göre Map'e yazmak her eşleştirmeyi ortalama sabit zamana indirir.`;
     case 'js_count': return `${where}${lines}: döngünün her turunda ${n}.filter(...).length ile sayım yapılıyor; her sayım bütün diziyi gezip geçici bir dizi oluşturur. Bütün sayımlar tek geçişte bir Map'e yazılabilir.`;
     case 'js_spread': return `${where}${lines}: ${n} ${f.variant === 'object' ? 'nesnesi' : 'dizisi'} döngünün her turunda baştan kopyalanarak büyütülüyor. Eleman sayısı arttıkça her kopya daha uzun sürer ve toplam iş karesel büyür. ${f.variant === 'object' ? 'Doğrudan atama' : 'push'} ile aynı sonuç doğrusal sürede elde edilir.`;
+    case 'java_contains': return `${where}${lines}: ${n}${f.recvType ? ' (`' + f.recvType + '`)' : ''} içinde döngünün her turunda ${f.method === 'indexOf' ? 'indexOf(...) != -1' : 'contains(...)'} ile arama yapılıyor; her arama elemanları baştan sona equals ile karşılaştırır.${f.grows ? ' Liste döngüde büyüdüğü için arama giderek yavaşlar; listenin yanında bir HashSet tutmak (veya doğrudan HashSet kullanmak) her aramayı ortalama sabit zamana indirir.' : ' Döngüden önce bir kez HashSet\'e kopyalamak her aramayı ortalama sabit zamana indirir.'}`;
+    case 'java_indexof': return `${where}${lines}: ${n}.${f.method || 'indexOf'}(...) döngünün her turunda listeyi baştan tarıyor. Değer → konum eşlemesi bir kez HashMap'e yazılırsa her arama ortalama sabit zamandır.`;
+    case 'java_remove0': return `${where}${lines}: ${n}.remove(0) listenin başından eleman çıkarıyor ve kalan bütün elemanları bir sola kaydırıyor.${loop} ArrayDeque.pollFirst() kaydırma yapmaz.`;
+    case 'java_add0': return `${where}${lines}: ${n}.add(0, ...) her eklemede bütün elemanları bir sağa kaydırıyor.${loop} ArrayDeque.addFirst sabit zamandır.`;
+    case 'java_linkedget': return `${where}${lines}: ${n} bir LinkedList ve döngüde ${n}.get(i) ile indeksle okunuyor. Her get(i) i. elemana ulaşmak için düğüm düğüm yürüdüğünden döngünün tamamı karesel sürer. for-each ile gezmek her adımı sabit zamanda yapar.`;
+    case 'java_lookup': return `${where}${lines}: döngünün her turunda ${n} içinde ${f.method === 'loop' ? 'iç içe bir for döngüsüyle' : 'stream().' + (f.method || 'filter') + '(...)' + (f.terminal ? '.' + f.terminal + '()' : '') + ' ile'} anahtar aranıyor; her arama listeyi baştan tarar. Kayıtları bir kez anahtara göre HashMap'e (yalnızca varlık soruluyorsa HashSet'e) yazmak her eşleştirmeyi ortalama sabit zamana indirir.`;
+    case 'java_count': return `${where}${lines}: döngünün her turunda ${n} ${f.method === 'frequency' ? 'Collections.frequency(...) ile' : f.method === 'loop' ? 'iç içe bir döngüyle' : 'stream().filter(...).count() ile'} baştan sayılıyor. Bütün sayımlar tek geçişte bir HashMap'e (merge) yazılabilir.`;
+    case 'java_strconcat': return `${where}${lines}: ${n} metni döngüde += ile büyütülüyor. String değişmez olduğu için her tur metnin tamamını yeni bir nesneye kopyalar; toplam iş karesel büyür. StringBuilder.append yerinde büyütür.`;
+    case 'java_removeall': return `${where}${lines}: ${f.target ? '`' + f.target + '`.' : ''}${f.method || 'removeAll'}(${f.name}) her eleman için ${n}.contains(...) çağırıyor; ${n} bir liste olduğu için her çağrı onu baştan tarar. Argümanı new HashSet<>(${f.name}) olarak vermek toplam işi doğrusala indirir.`;
+    case 'java_addsort': return `${where}${lines}: ${n} listesine eleman eklendikten sonra liste döngünün her turunda baştan sıralanıyor. Liste zaten sıralı olduğundan Collections.binarySearch ile yeni elemanın yeri bulunabilir; yalnızca en küçük/en büyük gerekiyorsa PriorityQueue daha uygundur.`;
     default: return META[f.kind]?.why || '';
   }
 }
