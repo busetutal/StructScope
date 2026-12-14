@@ -18,6 +18,7 @@ function message(f) {
   const where = f.where && f.where !== '<modül>' ? ` · ${f.where}` : '';
   let m = `${f.title} → ${f.alternative} (${f.complexity}). \`${f.name}\`${where}`;
   if (f.algorithm) m += ' · algoritma önerisi, otomatik uygulanmaz';
+  if (f.certain === false) m += ' · olası: ' + String(f.note || 'türü koddan çıkarılamadı, liste ise geçerli').replace(/\.$/, '');
   if (f.after) m += '\nÖneri:\n' + f.after;
   return m;
 }

@@ -28,8 +28,8 @@ jobs:
           N: ${{ steps.demo.outputs.findings }}
         run: |
           echo "Bulunan öneri: $N"
-          test "$N" = "8"
-      - name: PR'da değişen Python/JavaScript dosyalarını tara
+          test "$N" = "12"
+      - name: PR'da değişen Python/JavaScript/Java dosyalarını tara
         if: github.event_name == 'pull_request'
         uses: ./
         with:

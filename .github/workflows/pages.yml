@@ -30,6 +30,7 @@ jobs:
       - run: node tests/test_engine.js
       - run: node tests/test_js_core.js
       - run: node tests/test_js_run.js
+      - run: node tests/test_java_core.js
 
   deploy:
     needs: test
@@ -42,7 +43,7 @@ jobs:
       - name: Yayın klasörünü hazırla
         run: |
           mkdir _site
-          cp -r index.html css js python javascript .nojekyll _site/
+          cp -r index.html css js python javascript java .nojekyll _site/
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

@@ -1,4 +1,6 @@
 python/
 javascript/
+java/
+scanners/
 *.vsix
 node_modules/

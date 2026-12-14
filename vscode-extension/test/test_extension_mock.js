@@ -1,7 +1,7 @@
 // Activates extension.js against a minimal fake `vscode` module and scans the example file.
 const Module = require('module'), path = require('path'), fs = require('fs'), assert = require('assert');
 const handlers = {}, commands = {}, sets = new Map();
-const config = {pythonPath: '', scanOnSave: true, scanOnOpen: false, severity: 'warning', javascript: true};
+const config = {pythonPath: '', scanOnSave: true, scanOnOpen: false, severity: 'warning', javascript: true, java: true};
 const example = path.join(__dirname, '..', '..', 'examples', 'yavas_kod.py');
 const text = fs.readFileSync(example, 'utf8'), lines = text.split('\n');
 const doc = {languageId: 'python', fileName: example, uri: {scheme: 'file', fsPath: example, toString: () => example},
@@ -47,6 +47,15 @@ const ext = require('../extension');
   assert.deepEqual(sets.get('/tmp/a.ts').map(x => [x.code.value, x.range.line]), [['js_includes', 1]]);
   await handlers.save(mk('/tmp/b.js', 'javascript', 'function f( {'));
   assert.equal(sets.get('/tmp/b.js')[0].code.value, 'syntax');
+  // Java is scanned in the extension host as well.
+  const javaFile = path.join(__dirname, '..', '..', 'examples', 'YavasKod.java');
+  await handlers.save(mk(javaFile, 'java', fs.readFileSync(javaFile, 'utf8')));
+  assert.deepEqual(sets.get(javaFile).map(x => x.code.value), ['java_lookup', 'java_contains', 'java_remove0', 'java_strconcat']);
+  await handlers.save(mk('/tmp/C.java', 'java', 'class C { void f(java.util.Collection<String> c, String[] a) { for (String x : a) if (c.contains(x)) {} } }'));
+  assert.ok(sets.get('/tmp/C.java')[0].message.includes('olası'));
+  config.java = false; sets.delete(javaFile);
+  await handlers.save(mk(javaFile, 'java', 'class X {}'));
+  assert.ok(!sets.has(javaFile));
   config.javascript = false; sets.clear();
   await handlers.save(mk(jsFile, 'javascript', 'x'));
   assert.equal(sets.size, 0);

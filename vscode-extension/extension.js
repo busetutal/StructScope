@@ -4,12 +4,17 @@ const path = require('path');
 const {pythonCandidates, parseReport, toDiagnostics} = require('./lib/diagnostics');
 
 const CLI = path.join(__dirname, 'python', 'structscope_cli.py');
-// JavaScript/TypeScript run in the extension host itself (Node.js); no Python needed for them.
-const JS_LANGUAGES = new Set(['javascript', 'javascriptreact', 'typescript', 'typescriptreact']);
-let jsScanner = null;
-const scanJs = doc => {
-  jsScanner = jsScanner || require('./javascript/scan.js');
-  const {findings, error} = jsScanner.scanSource(doc.getText(), doc.fileName);
+// Languages other than Python run in the extension host itself (Node.js); no Python needed for them.
+// VS Code language id -> [scanner language, setting that turns it on].
+const NODE_LANGUAGES = {
+  javascript: ['javascript', 'javascript'], javascriptreact: ['javascript', 'javascript'],
+  typescript: ['javascript', 'javascript'], typescriptreact: ['javascript', 'javascript'],
+  java: ['java', 'java']
+};
+let scanners = null;
+const scanNode = (doc, language) => {
+  scanners = scanners || require('./scanners/index.js');
+  const {findings, error} = scanners.scanSource(doc.getText(), doc.fileName, language);
   return {findings, errors: error ? [error] : []};
 };
 let collection, output, workingPython = null;
@@ -44,9 +49,10 @@ function show(doc, data, cfg, quiet) {
 async function scan(doc, {quiet = true} = {}) {
   if (!doc || doc.uri.scheme === 'git') return;
   const cfg = vscode.workspace.getConfiguration('structscope');
-  if (JS_LANGUAGES.has(doc.languageId)) {
-    if (!cfg.get('javascript')) return;
-    try { show(doc, scanJs(doc), cfg, quiet); }
+  if (NODE_LANGUAGES[doc.languageId]) {
+    const [language, setting] = NODE_LANGUAGES[doc.languageId];
+    if (cfg.get(setting) === false) return;
+    try { show(doc, scanNode(doc, language), cfg, quiet); }
     catch (e) {
       output.appendLine(`[${new Date().toLocaleTimeString()}] ${doc.fileName}: ${e && (e.stack || e.message)}`);
       if (!quiet) vscode.window.showErrorMessage('StructScope bu dosyayı tarayamadı. Ayrıntılar StructScope çıktı panelinde.');

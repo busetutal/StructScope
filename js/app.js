@@ -28,8 +28,8 @@
     $('runopts').hidden=!!lang.staticOnly;
     $('modeHint').textContent=lang.modeHint||d.hint;
     $('run').textContent=lang.staticOnly?'Analiz et →':d.run;
-    $('runnote').textContent=lang.staticOnly?'Kod çalıştırılmaz · Acorn ile ayrıştırılır':d.note;
-    $('code').placeholder=lang.staticOnly?'JavaScript kodunu buraya yapıştır…':'';
+    $('runnote').textContent=lang.staticOnly?(lang.runNote||'Kod çalıştırılmaz · statik analiz'):d.note;
+    $('code').placeholder=lang.placeholder||'';
     $('out').innerHTML='';
     $('langtag').textContent=readyLanguages().length>1?'Çok dilli':`Şu an: ${lang.label}`;
     set='examples';

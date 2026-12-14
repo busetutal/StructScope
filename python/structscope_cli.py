@@ -1,11 +1,13 @@
 """StructScope command line scanner.
 
-Runs the same static analysis as the browser app over Python, JavaScript and TypeScript files,
+Runs the same static analysis as the browser app over Python, JavaScript, TypeScript and Java files,
 without executing them. It only reports suggestions; it never changes the scanned files.
-JavaScript/TypeScript files are read by javascript/scan.js, so they need Node.js (node on PATH or --node).
+Files in other languages are read by scanners/index.js (one Node.js process for all of them), so they
+need Node.js (node on PATH or --node). Python files need nothing but Python.
 
     python python/structscope_cli.py src/ app.py web/app.ts      # readable text
     python python/structscope_cli.py --lang python src/          # only .py files
+    python python/structscope_cli.py --lang java src/            # only .java files
     python python/structscope_cli.py --format json src/          # machine readable
     python python/structscope_cli.py --format github src/        # GitHub Actions annotations
     python python/structscope_cli.py --stdin --stdin-name a.py   # scan an unsaved editor buffer
@@ -41,9 +43,16 @@ KINDS = {
     'sortinloop': ('Döngü içinde sıralama', 'döngü dışında bir kez sırala', 'O(k × n log n) → O(n log n)'),
     'aggloop': ('Döngüde tekrar hesaplanan min/max/sum', 'döngüden önce bir kez hesapla', 'O(n) / tur → bir kez O(n)'),
 }
-JS_SUFFIXES = ('.js', '.mjs', '.cjs', '.jsx', '.ts', '.mts', '.cts', '.tsx')
-JS_SKIPPED = ('.min.js', '.d.ts', '.d.mts', '.d.cts')
-JS_SCANNER = pathlib.Path(os.environ.get('STRUCTSCOPE_JS_SCANNER') or pathlib.Path(__file__).resolve().parent.parent / 'javascript' / 'scan.js')
+# Languages scanned by scanners/index.js under Node.js: id -> (file suffixes, skipped suffixes, label).
+NODE_LANGUAGES = {
+    'javascript': (('.js', '.mjs', '.cjs', '.jsx', '.ts', '.mts', '.cts', '.tsx'), ('.min.js', '.d.ts', '.d.mts', '.d.cts'), 'JavaScript/TypeScript'),
+    'java': (('.java',), (), 'Java'),
+}
+LANGUAGES = ('python',) + tuple(NODE_LANGUAGES)
+_here = pathlib.Path(__file__).resolve().parent
+# The repository keeps the scanners next to python/; the VS Code extension bundles them next to the CLI.
+NODE_SCANNER = pathlib.Path(os.environ.get('STRUCTSCOPE_NODE_SCANNER') or next(
+    (p for p in (_here.parent / 'scanners' / 'index.js', _here / 'scanners' / 'index.js') if p.exists()), _here.parent / 'scanners' / 'index.js'))
 SKIP_DIRS = {'.git', '.hg', '.svn', '__pycache__', 'node_modules', '.venv', 'venv', 'env', '.tox', '.mypy_cache', 'build', 'dist', 'site-packages'}
 
 
@@ -70,12 +79,13 @@ def language_of(name):
     low = str(name).lower()
     if low.endswith('.py'):
         return 'python'
-    if low.endswith(JS_SUFFIXES) and not low.endswith(JS_SKIPPED):
-        return 'javascript'
+    for lang, (suffixes, skipped, _) in NODE_LANGUAGES.items():
+        if low.endswith(suffixes) and not low.endswith(skipped):
+            return lang
     return None
 
 
-def iter_files(paths, langs=('python', 'javascript')):
+def iter_files(paths, langs=LANGUAGES):
     for p in paths:
         path = pathlib.Path(p)
         if path.is_dir():
@@ -88,26 +98,30 @@ def iter_files(paths, langs=('python', 'javascript')):
             yield path
 
 
-def scan_javascript(sources, node='node'):
-    """Scan [(path, src)] with javascript/scan.js in one Node.js process. Returns {path: (findings, error)}."""
+def scan_node(sources, node='node'):
+    """Scan [(path, src)] of the Node.js languages with scanners/index.js in one process. Returns {path: (findings, error)}."""
     if not sources:
         return {}
+    labels = ', '.join(sorted({NODE_LANGUAGES[language_of(p)][2] for p, _ in sources}))
     exe = shutil.which(node) or (node if os.path.exists(node) else None)
     problem = None
     if not exe:
-        problem = 'Node.js bulunamadı; JavaScript/TypeScript taraması için Node.js kur veya --node ile yolunu ver.'
-    elif not JS_SCANNER.exists():
-        problem = f'JavaScript tarayıcısı bulunamadı: {JS_SCANNER}'
+        problem = f'Node.js bulunamadı; {labels} taraması için Node.js kur veya --node ile yolunu ver.'
+    elif not NODE_SCANNER.exists():
+        problem = f'Tarayıcı bulunamadı: {NODE_SCANNER}'
     else:
         try:
-            done = subprocess.run([exe, str(JS_SCANNER)], input=json.dumps([dict(path=p, src=s) for p, s in sources]),
+            done = subprocess.run([exe, str(NODE_SCANNER)], input=json.dumps([dict(path=p, src=s, language=language_of(p)) for p, s in sources]),
                                   capture_output=True, text=True, encoding='utf-8', timeout=300)
             if done.returncode == 0:
                 return {r['path']: (r['findings'], r['error']) for r in json.loads(done.stdout)['results']}
-            problem = 'JavaScript taraması başarısız: ' + (done.stderr.strip().splitlines() or ['bilinmeyen hata'])[-1]
+            problem = f'{labels} taraması başarısız: ' + (done.stderr.strip().splitlines() or ['bilinmeyen hata'])[-1]
         except (OSError, ValueError, subprocess.SubprocessError) as e:
-            problem = f'JavaScript taraması başarısız: {e}'
+            problem = f'{labels} taraması başarısız: {e}'
     return {p: ([], dict(line=1, message=problem, hint=None)) for p, _ in sources}
+
+
+scan_javascript = scan_node  # earlier name
 
 
 def excluded(path, patterns):
@@ -121,7 +135,7 @@ def message(f):
     if f['algorithm']:
         head += ' · algoritma önerisi, otomatik uygulanmaz'
     if not f.get('certain', True):
-        head += ' · olası: türü koddan çıkarılamadı, liste ise geçerli'
+        head += ' · olası: ' + (f.get('note') or 'türü koddan çıkarılamadı, liste ise geçerli').rstrip('.')
     return head
 
 
@@ -158,16 +172,16 @@ def main(argv=None):
             stream.reconfigure(encoding='utf-8')
         except (AttributeError, ValueError):
             pass
-    ap = argparse.ArgumentParser(prog='structscope', description='Python, JavaScript ve TypeScript dosyalarında yavaş veri yapısı ve algoritma kalıplarını bulur (kodu çalıştırmaz, değiştirmez).')
+    ap = argparse.ArgumentParser(prog='structscope', description='Python, JavaScript, TypeScript ve Java dosyalarında yavaş veri yapısı ve algoritma kalıplarını bulur (kodu çalıştırmaz, değiştirmez).')
     ap.add_argument('paths', nargs='*', help='Dosya veya klasörler')
     ap.add_argument('--format', choices=['text', 'json', 'github'], default='text')
     ap.add_argument('--summary', help='Markdown özetinin ekleneceği dosya (ör. $GITHUB_STEP_SUMMARY)')
     ap.add_argument('--exclude', action='append', default=[], help='Atlanacak dosya kalıbı (tekrarlanabilir), ör. "tests/*"')
     ap.add_argument('--fail-on-findings', action='store_true', help='Öneri bulunursa çıkış kodu 1 olur')
     ap.add_argument('--stdin', action='store_true', help='Kodu standart girdiden oku')
-    ap.add_argument('--stdin-name', default='<stdin>', help='--stdin ile raporda görünecek dosya adı; uzantısı dili belirler (.js/.ts ise JavaScript)')
-    ap.add_argument('--lang', choices=['all', 'python', 'javascript'], default='all', help='Taranacak diller (javascript, TypeScript dosyalarını da kapsar)')
-    ap.add_argument('--node', default=os.environ.get('STRUCTSCOPE_NODE', 'node'), help='JavaScript/TypeScript taraması için Node.js yolu')
+    ap.add_argument('--stdin-name', default='<stdin>', help='--stdin ile raporda görünecek dosya adı; uzantısı dili belirler (.js/.ts ise JavaScript, .java ise Java)')
+    ap.add_argument('--lang', choices=('all',) + LANGUAGES, default='all', help='Taranacak diller (javascript, TypeScript dosyalarını da kapsar)')
+    ap.add_argument('--node', default=os.environ.get('STRUCTSCOPE_NODE', 'node'), help='Python dışındaki diller (JavaScript/TypeScript, Java) için Node.js yolu')
     ap.add_argument('--only-certain', action='store_true',
                     help='Yalnızca kesin bulguları göster (türü koddan çıkarılamayan "olası" liste aramalarını atla)')
     ap.add_argument('--version', action='version', version='StructScope ' + core.VERSION)
@@ -179,14 +193,14 @@ def main(argv=None):
     sources = []
     if args.stdin:
         sources.append((args.stdin_name, sys.stdin.read()))
-    langs = ('python', 'javascript') if args.lang == 'all' else (args.lang,)
+    langs = LANGUAGES if args.lang == 'all' else (args.lang,)
     for path in iter_files(args.paths, langs):
         if not excluded(path, args.exclude):
             try:
                 sources.append((path.as_posix(), path.read_text(encoding='utf-8')))
             except (OSError, UnicodeDecodeError) as e:
                 errors[path.as_posix()] = dict(line=1, message=f'okunamadı: {e}', hint=None)
-    js = scan_javascript([(n, s) for n, s in sources if language_of(n) == 'javascript'], args.node)
+    js = scan_node([(n, s) for n, s in sources if language_of(n) in NODE_LANGUAGES], args.node)
     for name, src in sources:
         scanned += 1
         fs, err = js[name] if name in js else scan_source(src, name)

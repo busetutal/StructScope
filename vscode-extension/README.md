@@ -1,6 +1,6 @@
 # StructScope · VS Code eklentisi
 
-Python, JavaScript ve TypeScript dosyalarında yavaş veri yapısı ve algoritma kalıplarını editörde sarı dalgalı çizgiyle işaretler.
+Python, JavaScript, TypeScript ve Java dosyalarında yavaş veri yapısı ve algoritma kalıplarını editörde sarı dalgalı çizgiyle işaretler.
 Kod **çalıştırılmaz ve değiştirilmez**; öneri, uyarının üzerine gelince görünür.
 
 Yakalanan kalıplar: döngüde liste üyeliği (`set`), `pop(0)` (`deque`), tekrarlanan `count`/`index`,
@@ -10,9 +10,13 @@ iç içe döngüde çift arama, döngüde sıralama, döngüde tekrar hesaplanan
 JavaScript/TypeScript'te: döngüde `includes`/`indexOf` (`Set`/`Map`), `find`/`filter` ile anahtar arama (`Map`), `filter(...).length` ile sayım,
 `shift`/`unshift`, döngüde veya `reduce` içinde spread/`concat` ile kopyalama, iç içe döngüde çift arama, döngüde sıralama, `Math.max(...dizi)`.
 
+Java'da: döngüde `List.contains`/`indexOf` (`HashSet`/`HashMap`), stream veya iç içe döngüyle anahtar arama (`HashMap`), `Collections.frequency` ile sayım,
+`ArrayList.remove(0)`/`add(0, x)` (`ArrayDeque`), `LinkedList.get(i)`, döngüde `String +=` (`StringBuilder`), liste argümanlı `removeAll`, ekle-sırala.
+Türü kodda bildirilen bulgular kesin, türü dosyadan görülemeyenler "olası" diye işaretlenir. Java için JDK veya Python gerekmez.
+
 ## Kullanım
 
-- Python, JavaScript ve TypeScript dosyaları açılınca ve kaydedilince otomatik taranır.
+- Python, JavaScript, TypeScript ve Java dosyaları açılınca ve kaydedilince otomatik taranır.
 - Komut paleti: **StructScope: Bu dosyayı tara**, **StructScope: Uyarıları temizle**, **StructScope: Ölçüm sayfasını aç**.
 - Hız ve bellek ölçümü, davranış testi ve grafikler için fonksiyonu [StructScope](https://busetutal.github.io/StructScope/) sayfasına yapıştır.
 
@@ -24,6 +28,7 @@ JavaScript/TypeScript'te: döngüde `includes`/`indexOf` (`Set`/`Map`), `find`/`
 | `structscope.scanOnSave` | `true` | Kaydedince tara. |
 | `structscope.scanOnOpen` | `true` | Açınca tara. |
 | `structscope.javascript` | `true` | JavaScript/TypeScript dosyalarını da tara. |
+| `structscope.java` | `true` | Java dosyalarını da tara. |
 | `structscope.severity` | `warning` | `warning`, `information` veya `hint`. |
 
 ## Gereksinim
@@ -35,6 +40,6 @@ Python dosyaları için bilgisayarda Python 3.9 veya üstü. JavaScript/TypeScri
 ```bash
 cd vscode-extension
 npm test              # analizciyi kopyalar ve tanılama testlerini çalıştırır
-npm run package       # structscope-0.2.0.vsix üretir
-code --install-extension structscope-0.2.0.vsix
+npm run package       # structscope-0.3.0.vsix üretir
+code --install-extension structscope-0.3.0.vsix
 ```

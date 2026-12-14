@@ -1,5 +1,5 @@
 name: StructScope
-description: Python, JavaScript ve TypeScript kodunda yavaş veri yapısı ve algoritma kalıplarını bulur; PR'da satır içi uyarı ve özet yazar. Kodu çalıştırmaz, değiştirmez.
+description: Python, JavaScript, TypeScript ve Java kodunda yavaş veri yapısı ve algoritma kalıplarını bulur; PR'da satır içi uyarı ve özet yazar. Kodu çalıştırmaz, değiştirmez.
 author: busetutal
 branding:
   icon: activity
@@ -7,7 +7,7 @@ branding:
 
 inputs:
   paths:
-    description: Taranacak dosya veya klasörler (boşlukla ayrılmış). Boş bırakılırsa PR'da yalnızca değişen .py, .js ve .ts dosyaları, diğer olaylarda bütün depo taranır.
+    description: Taranacak dosya veya klasörler (boşlukla ayrılmış). Boş bırakılırsa PR'da yalnızca değişen .py, .js, .ts ve .java dosyaları, diğer olaylarda bütün depo taranır.
     required: false
     default: ''
   exclude:
@@ -19,7 +19,7 @@ inputs:
     required: false
     default: 'false'
   languages:
-    description: "Taranacak diller: all, python veya javascript (javascript TypeScript dosyalarını da kapsar; runner'da Node.js gerekir)."
+    description: "Taranacak diller: all, python, javascript veya java (javascript TypeScript dosyalarını da kapsar; Python dışındaki diller için runner'da Node.js gerekir)."
     required: false
     default: all
   token:
@@ -53,7 +53,7 @@ runs:
           while :; do
             names=$(gh api "repos/$REPO/pulls/$PR_NUMBER/files?per_page=100&page=$page" --jq '.[] | select(.status != "removed") | .filename')
             [ -z "$names" ] && break
-            printf '%s\n' "$names" | grep -E '\.(py|js|mjs|cjs|jsx|ts|mts|cts|tsx)$' >> "$list" || true
+            printf '%s\n' "$names" | grep -E '\.(py|js|mjs|cjs|jsx|ts|mts|cts|tsx|java)$' >> "$list" || true
             page=$((page + 1))
           done
         else
@@ -73,8 +73,8 @@ runs:
       run: |
         set -uo pipefail
         if [ "$COUNT" = "0" ]; then
-          echo "StructScope: taranacak Python/JavaScript dosyası yok."
-          printf '## StructScope taraması\n\nBu değişiklikte taranacak Python veya JavaScript dosyası yok.\n' >> "$GITHUB_STEP_SUMMARY"
+          echo "StructScope: taranacak Python/JavaScript/Java dosyası yok."
+          printf '## StructScope taraması\n\nBu değişiklikte taranacak Python, JavaScript veya Java dosyası yok.\n' >> "$GITHUB_STEP_SUMMARY"
           echo "findings=0" >> "$GITHUB_OUTPUT"
           exit 0
         fi

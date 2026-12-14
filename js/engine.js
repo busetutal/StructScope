@@ -1,3 +1,12 @@
+// A static-only language: its core is plain JavaScript that defines a global with dispatch(json).
+// Adding another such language is one line in RUNTIMES.
+function staticRuntime(core, global) {
+  return {core, initTimeout: 15000, worker: () => `let core; self.onmessage = ({data:m}) => { try {
+        if(m.op === 'init') { core = (0, eval)(m.core + '\\n;${global}'); self.postMessage({id:m.id,value:true}); }
+        else self.postMessage({id:m.id,value:JSON.parse(core.dispatch(JSON.stringify(m)))});
+      } catch(e) { self.postMessage({id:m.id,error:String(e.message || e)}); } };`};
+}
+
 // Runtime engine: every language runs in a cancellable Web Worker and speaks the same
 // JSON protocol (op: analyze | meta | verify | bench | memory | trace). A runtime only
 // has to know how to boot its interpreter and load the language's core file.
@@ -33,7 +42,9 @@ const RUNTIMES = {
           self.postMessage({id:m.id,value:JSON.parse(core.dispatch(JSON.stringify(m)))});
         }
       } catch(e) { self.postMessage({id:m.id,error:String(e.message || e)}); } };`
-  }
+  },
+  // Java: read by a tokenizer written in JavaScript; nothing is compiled or run.
+  javastatic: staticRuntime('java/core.js', 'StructScopeJava')
 };
 
 // Turns interpreter tracebacks into one readable line; keeps the last "Error: message" line.
