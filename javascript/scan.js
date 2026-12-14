@@ -19,6 +19,7 @@ const KINDS = {
   aggloop: ['Döngüde tekrar hesaplanan max/min/toplam', 'döngüden önce bir kez hesapla', 'O(n) / tur → bir kez O(n)']
 };
 const ALGORITHM = new Set(['nestedpair', 'sortinloop', 'aggloop']);
+const UNCERTAIN = new Set(['js_includes', 'js_indexof']);
 const EXTENSIONS = /\.(js|mjs|cjs|jsx|ts|mts|cts|tsx)$/i;
 const SKIPPED = /\.(min\.js|d\.[cm]?ts)$/i;
 
@@ -29,7 +30,9 @@ function scanSource(src, path = '<stdin>') {
     const [title, alternative, complexity] = KINDS[f.kind] || [f.kind, '', ''];
     const ex = (f.examples && f.examples[0]) || {};
     return {path, line: f.lineNos[0], lines: f.lineNos, kind: f.kind, name: f.name, where: f.where, title, alternative, complexity,
-      algorithm: ALGORITHM.has(f.kind), before: ex.before || '', after: ex.after || '', language: r.dialect === 'ts' ? 'typescript' : 'javascript'};
+      algorithm: ALGORITHM.has(f.kind),
+      // includes/indexOf also exist on strings; the receiver's type is unknown to a static scan.
+      certain: !UNCERTAIN.has(f.kind), before: ex.before || '', after: ex.after || '', language: r.dialect === 'ts' ? 'typescript' : 'javascript'};
   });
   return {findings, error: null};
 }
