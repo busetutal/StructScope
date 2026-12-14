@@ -797,6 +797,167 @@ def _known_fast(tree):
     return fast
 
 
+# --- Precision for static membership findings -------------------------------
+# Scanning 50 popular open-source projects showed that most "x in y inside a loop"
+# hits were not list searches: substring checks on strings ("\n" in line), and
+# small constant collections (OPENING_BRACKETS, a tuple literal). These never grow
+# with the input, so a set would not help. The helpers below recognise them.
+
+_STR_METHODS = {'strip', 'lstrip', 'rstrip', 'lower', 'upper', 'casefold', 'title', 'capitalize', 'replace',
+                'format', 'join', 'decode', 'encode', 'removeprefix', 'removesuffix', 'expandtabs', 'zfill',
+                'ljust', 'rjust', 'center', 'translate', 'swapcase', 'read', 'readline', 'getvalue'}
+_STR_TYPES = {'str', 'bytes', 'bytearray', 'AnyStr', 'Text'}
+_FAST_TYPES = {'set', 'frozenset', 'dict', 'Set', 'FrozenSet', 'Dict', 'Mapping', 'MutableMapping', 'AbstractSet',
+               'MutableSet', 'Counter', 'defaultdict', 'OrderedDict', 'ChainMap', 'range', 'KeysView', 'ItemsView'}
+_MUTATORS = {'append', 'extend', 'insert', '__iadd__'}
+
+
+def _is_constant_name(key):
+    """BÜYÜK_HARF names (or self.BÜYÜK_HARF) are constants by convention: they do not grow with the input."""
+    last = key.rsplit('.', 1)[-1]
+    return any(c.isalpha() for c in last) and last.upper() == last and not last.startswith('__')
+
+
+def _annotation_root(ann):
+    """'set' for `set[str]`, 'str' for `str | None`, 'Dict' for `typing.Dict[...]`."""
+    if ann is None:
+        return set()
+    if isinstance(ann, ast.Constant) and isinstance(ann.value, str):
+        try:
+            ann = ast.parse(ann.value, mode='eval').body
+        except SyntaxError:
+            return set()
+    if isinstance(ann, ast.BinOp) and isinstance(ann.op, ast.BitOr):
+        return _annotation_root(ann.left) | _annotation_root(ann.right)
+    if isinstance(ann, ast.Subscript):
+        base = ann.value
+        name = base.attr if isinstance(base, ast.Attribute) else getattr(base, 'id', None)
+        if name in ('Optional', 'Union'):
+            inner = ann.slice.elts if isinstance(ann.slice, ast.Tuple) else [ann.slice]
+            return set().union(*(_annotation_root(e) for e in inner))
+        return {name} if name else set()
+    if isinstance(ann, ast.Attribute):
+        return {ann.attr}
+    if isinstance(ann, ast.Name):
+        return {ann.id}
+    return set()
+
+
+def _value_kind(v):
+    """'str', 'fixed' (literal tuple/list of constants) or None for an assigned value."""
+    if isinstance(v, ast.JoinedStr) or (isinstance(v, ast.Constant) and isinstance(v.value, (str, bytes))):
+        return 'str'
+    if isinstance(v, ast.Call):
+        f = v.func
+        if isinstance(f, ast.Name) and f.id in ('str', 'bytes', 'repr', 'chr', 'hex', 'oct', 'bin', 'ascii'):
+            return 'str'
+        if isinstance(f, ast.Attribute) and f.attr in _STR_METHODS:
+            return 'str'
+    if isinstance(v, ast.BinOp) and isinstance(v.op, (ast.Add, ast.Mod)) and (
+            _value_kind(v.left) == 'str' or _value_kind(v.right) == 'str'):
+        return 'str'
+    if isinstance(v, ast.Subscript) and _value_kind(v.value) == 'str':
+        return 'str'
+    if isinstance(v, (ast.Tuple, ast.List)) and all(isinstance(e, ast.Constant) for e in v.elts):
+        return 'fixed'
+    return None
+
+
+_LIST_TYPES = {'list', 'List', 'Sequence', 'MutableSequence', 'deque'}
+_LIST_CALLS = {'list', 'sorted'}
+
+
+def _is_list_value(v):
+    return isinstance(v, (ast.List, ast.ListComp)) or (
+        isinstance(v, ast.Call) and isinstance(v.func, ast.Name) and v.func.id in _LIST_CALLS) or (
+        isinstance(v, ast.BinOp) and isinstance(v.op, ast.Add) and (_is_list_value(v.left) or _is_list_value(v.right)))
+
+
+def _list_attrs(tree):
+    """`self.x` style targets bound to a list anywhere in the file (e.g. in __init__)."""
+    out = set()
+    for n in ast.walk(tree):
+        if isinstance(n, (ast.Assign, ast.AnnAssign)) and n.value is not None:
+            targets = n.targets if isinstance(n, ast.Assign) else [n.target]
+            ann = _annotation_root(n.annotation) if isinstance(n, ast.AnnAssign) else set()
+            if _is_list_value(n.value) or ann & _LIST_TYPES:
+                out |= {_target_key(t) for t in targets if isinstance(t, ast.Attribute) and _target_key(t)}
+    return out
+
+
+def _scope_types(scope, nodes, module_fixed):
+    """Names in this scope that hold strings, or never-growing literal collections, or sets/dicts by annotation.
+
+    Also collects names with list evidence (bound to a list, or annotated as one): a membership
+    test on those is a certain O(n) list search, the rest are only possible ones."""
+    strings, fixed, fast, grown, lists = set(), set(module_fixed), set(), set(), set()
+    args = getattr(scope, 'args', None)
+    if args is not None:
+        for a in args.posonlyargs + args.args + args.kwonlyargs:
+            roots = _annotation_root(a.annotation)
+            if roots and roots <= _STR_TYPES | {'None'}:
+                strings.add(a.arg)
+            elif roots & _LIST_TYPES:
+                lists.add(a.arg)
+            elif roots & _FAST_TYPES:
+                fast.add(a.arg)
+    for n in nodes:
+        if isinstance(n, (ast.Assign, ast.AnnAssign)):
+            targets = n.targets if isinstance(n, ast.Assign) else [n.target]
+            kind = _value_kind(n.value) if n.value is not None else None
+            if isinstance(n, ast.AnnAssign):
+                roots = _annotation_root(n.annotation)
+                if roots and roots <= _STR_TYPES | {'None'}:
+                    kind = 'str'
+                elif roots & _LIST_TYPES:
+                    lists |= {_target_key(t) for t in targets if _target_key(t)}
+                elif roots & _FAST_TYPES:
+                    fast |= {_target_key(t) for t in targets if _target_key(t)}
+            if n.value is not None and _is_list_value(n.value):
+                lists |= {_target_key(t) for t in targets if _target_key(t)}
+            for t in targets:
+                key = _target_key(t)
+                if key and kind == 'str':
+                    strings.add(key)
+                elif key and kind == 'fixed':
+                    fixed.add(key)
+        elif isinstance(n, ast.AugAssign) and _target_key(n.target):
+            grown.add(_target_key(n.target))
+        elif isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr in _MUTATORS and _target_key(n.func.value):
+            grown.add(_target_key(n.func.value))
+    return strings, fixed - grown, fast, lists
+
+
+def _module_fixed(tree):
+    """Module-level names bound to a literal tuple/list of constants (e.g. KEYWORDS = ('if', 'else'))."""
+    out = set()
+    for n in tree.body:
+        if isinstance(n, ast.Assign) and _value_kind(n.value) == 'fixed':
+            out |= {t.id for t in n.targets if isinstance(t, ast.Name)}
+    return out
+
+
+def _string_method_call(call, recv, types):
+    """`text.count("\\n")`, `line.index(":")`: str methods, not list scans."""
+    if recv in types[0]:
+        return True
+    arg = call.args[0] if call.args else None
+    return isinstance(arg, ast.Constant) and isinstance(arg.value, (str, bytes)) and not (
+        isinstance(arg.value, str) and arg.value.isidentifier()) and recv not in types[3]
+
+
+def _not_a_list_search(compare, rhs_key, types):
+    """True when `x in rhs` inside a loop is almost surely not a growing list search."""
+    strings, fixed, fast = types[:3]
+    left = compare.left
+    if isinstance(left, ast.Constant) and isinstance(left.value, (str, bytes)):
+        text = left.value.decode('latin-1') if isinstance(left.value, bytes) else left.value
+        if not text.isidentifier():  # "\n" in line, ':' in name, '://' in url: substring checks
+            return True
+    return rhs_key in strings or rhs_key in fixed or rhs_key in fast or _is_constant_name(rhs_key)
+
+
+
 def _scopes(tree):
     yield '<modül>', tree
     for n in ast.walk(tree):
@@ -834,8 +995,11 @@ def static_scan(tree, src):
             if len(f['examples']) < 3:
                 f['examples'].append(dict(line=node.lineno, before=before, after=after))
 
+    module_fixed = _module_fixed(tree)
+    list_attrs = _list_attrs(tree)
     for where, scope in _scopes(tree):
         nodes = list(_own_nodes(scope))
+        types = _scope_types(scope, nodes, module_fixed)
         strings = set()
         for n in nodes:
             if isinstance(n, ast.Assign) and isinstance(n.value, (ast.Constant, ast.JoinedStr)) and (
@@ -847,14 +1011,17 @@ def static_scan(tree, src):
             if isinstance(n, ast.Compare) and loop:
                 for op, rhs in zip(n.ops, n.comparators):
                     key = _target_key(rhs)
-                    if isinstance(op, (ast.In, ast.NotIn)) and key and key not in fast:
+                    if isinstance(op, (ast.In, ast.NotIn)) and key and key not in fast and not _not_a_list_search(n, key, types):
                         add('membership', key, n, where, line, f'{_fresh(tree, "kume")} = set({key})  # döngüden önce bir kez\n... x in {_fresh(tree, "kume")} ...')
+                        found[('membership', key, where)]['confidence'] = 'kesin' if key in types[3] or key in list_attrs else 'olasi'
             if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute):
                 recv = _target_key(n.func.value)
                 if not recv:
                     continue
                 if n.func.attr == 'pop' and len(n.args) == 1 and isinstance(n.args[0], ast.Constant) and n.args[0].value == 0 and type(n.args[0].value) is int:
                     add('pop0', recv, n, where, line, f'from collections import deque\n{recv} = deque({recv})  # bir kez\n... {recv}.popleft() ...')
+                elif n.func.attr in ('count', 'index') and len(n.args) == 1 and loop and _string_method_call(n, recv, types):
+                    pass
                 elif n.func.attr == 'count' and len(n.args) == 1 and loop:
                     add('count', recv, n, where, line, f'from collections import Counter\nsayac = Counter({recv})  # döngüden önce\n... sayac[{ast.unparse(n.args[0])}] ...')
                 elif n.func.attr == 'index' and len(n.args) == 1 and loop:
