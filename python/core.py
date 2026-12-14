@@ -12,7 +12,7 @@ import sys
 import time
 from collections import Counter, deque
 
-VERSION = '2.5.0'
+VERSION = '2.7.0'
 _sources = {}
 
 
@@ -1278,7 +1278,7 @@ def _size_of(args):
     return sum(len(a) if isinstance(a, (list, tuple, dict, set, str)) else 1 for a in args)
 
 
-def _measure(fn, args, repeats, cap):
+def _measure(fn, args, repeats, cap, target=TARGET_SAMPLE, max_inner=MAX_INNER):
     def call(inner=1):
         # Fresh input copies are made before the timer starts; copying is not measured.
         copies = [copy.deepcopy(args) for _ in range(inner)]
@@ -1293,8 +1293,8 @@ def _measure(fn, args, repeats, cap):
         return dict(t=warm, best=warm, maximum=warm, spread=0, samples=[warm], over=True, inner=1)
     # Very short calls are repeated inside one timed sample so the timer resolution does not dominate.
     inner = 1
-    if warm < TARGET_SAMPLE:
-        inner = min(MAX_INNER, max(1, int(TARGET_SAMPLE / max(warm, 1e-5)) + 1),
+    if warm < target:
+        inner = min(max_inner, max(1, int(target / max(warm, 1e-6)) + 1),
                     max(1, MAX_COPY_ITEMS // max(1, _size_of(args))))
     samples = []
     for _ in range(repeats):
@@ -1305,9 +1305,10 @@ def _measure(fn, args, repeats, cap):
                 spread=(max(samples) - min(samples)) / max(med, 1e-12), samples=samples, over=False, inner=inner)
 
 
-def bench(src, fname, args, repeats=5, cap=0.5, finding=None):
+def bench(src, fname, args, repeats=5, cap=0.5, finding=None, target=None):
     fn = _load(src, fname)
-    r = _measure(fn, args, repeats, cap)
+    # target: longer samples for tiny inputs (crossover finder), so the coarse browser timer does not tie them.
+    r = _measure(fn, args, repeats, cap, *((min(float(target), 0.05), 20000) if target else ()))
     # These are independent diagnostic measurements; their sum is not a replacement for total.
     if finding and finding.get('prepConstructor') and not r['over']:
         ctor = {'set': set, 'Counter': Counter, 'deque': deque}[finding['prepConstructor']]
@@ -1444,6 +1445,836 @@ def profile(src, fname, args, budget=3.0, max_events=400_000):
                 offset=code.co_firstlineno)
 
 
+# ---------------------------------------------------------------------------
+# Phase 6 laboratory: operation recording, repeated-work detection (Toddler, ICSE'13),
+# workload-based structure selection (Brainy PLDI'11, CollectionSwitch CGO'18),
+# limited composite-structure synthesis (Cozy PLDI'16) and function extraction for the
+# performance time machine.
+# ---------------------------------------------------------------------------
+
+_REC = None
+_USER_FILE = '<StructScope>'
+
+
+def _user_frame():
+    f = sys._getframe(2)
+    while f is not None and f.f_code.co_filename != _USER_FILE:
+        f = f.f_back
+    return f
+
+
+class _Recorder:
+    def __init__(self, limit=400, seq_limit=60000):
+        self.limit, self.seq_limit = limit, seq_limit
+        self.ops, self.structs, self.labels = [], {}, {}
+        self.version, self.seq, self.seq_total = {}, {}, 0
+        self.scans, self.calls = {}, {}
+        self.quiet = 0
+        self.truncated = False
+        self.counter = Counter()
+
+    def label(self, obj, kind, name=None):
+        key = id(obj)
+        if key in self.labels:
+            return self.labels[key]
+        f = _user_frame()
+        depth = 0
+        while f is not None and name is None and depth < 6:
+            if f.f_code.co_filename == _USER_FILE:
+                for k, v in f.f_locals.items():
+                    if v is obj and not k.startswith('__'):
+                        name = k
+                        break
+            f, depth = f.f_back, depth + 1
+        self.counter[kind] += 1
+        lab = name or f'{kind}#{self.counter[kind]}'
+        if lab in self.structs:
+            lab = f'{lab}#{self.counter[kind]}'
+        self.labels[key] = lab
+        base = next(b for b in type(obj).__mro__ if b in (list, set, deque, dict))
+        items = list(dict.items(obj)) if base is dict else list(base.__iter__(obj))
+        self.structs[lab] = dict(type=kind, name=name, init=[_short(v)[:40] for v in items[:64]],
+                                 initLen=len(items), initValues=items[:20000],
+                                 totals=dict(compare=0, shift=0, hash=0, resize=0, read=0, ops=0),
+                                 profile=Counter())
+        self.version[lab] = 0
+        self._keep = getattr(self, '_keep', [])
+        self._keep.append(obj)  # keep ids stable for the whole run
+        return lab
+
+    def rec(self, obj, kind, op, x=None, i=None, compare=0, shift=0, hsh=0, read=0, resized=False,
+            mutates=False, seq=None, extra=None):
+        if self.quiet:
+            return
+        lab = self.label(obj, kind)
+        st = self.structs[lab]
+        if st['name'] is None and st.get('tries', 0) < 4:
+            # A structure built inside an expression gets its variable name on a later operation.
+            st['tries'] = st.get('tries', 0) + 1
+            f = _user_frame()
+            for k, v in (f.f_locals.items() if f is not None else ()):
+                if v is obj and not k.startswith('__'):
+                    st['name'] = k
+                    break
+        t = st['totals']
+        t['compare'] += compare; t['shift'] += shift; t['hash'] += hsh; t['read'] += read; t['ops'] += 1
+        if resized:
+            t['resize'] += 1
+        st['profile'][op] += 1
+        f = _user_frame()
+        line = f.f_lineno if f is not None else None
+        if op in ('in', 'index', 'count', 'remove', 'iter') or op in _AGG:
+            key = (lab, self.version[lab], line, op)
+            cost = compare or read
+            s = self.scans.setdefault(key, [0, 0])
+            s[0] += 1; s[1] += cost
+        if mutates:
+            self.version[lab] += 1
+        if seq is not None and self.seq_total < self.seq_limit:
+            self.seq.setdefault(lab, []).append(seq)
+            self.seq_total += 1
+        elif seq is not None:
+            self.truncated = True
+        if len(self.ops) < self.limit:
+            e = dict(s=lab, t=kind, op=op, n=len(obj), line=line)
+            if x is not None:
+                e['x'] = _short(x)[:40]
+                if kind in ('set', 'dict', 'Counter'):
+                    try:
+                        e['h'] = hash(x) & 0xFFFFFFFF
+                    except TypeError:
+                        pass
+            if i is not None:
+                e['i'] = i
+            if compare: e['cmp'] = compare
+            if shift: e['shift'] = shift
+            if resized: e['resized'] = True
+            if extra: e.update(extra)
+            self.ops.append(e)
+
+
+_AGG = ('sum', 'min', 'max', 'sorted')
+
+
+def _r():
+    return _REC
+
+
+def _pre(obj, kind):
+    # Label a container before its first change so its recorded starting contents are right.
+    r = _REC
+    if r and not r.quiet and id(obj) not in r.labels:
+        r.label(obj, kind)
+    return r
+
+
+def _built(obj, kind):
+    # Construction from an iterable: every element is hashed (set/dict/Counter) or copied (deque).
+    r = _REC
+    if not r or r.quiet:
+        return
+    r.label(obj, kind)
+    n = len(obj)
+    if not n:
+        return
+    keys = list(dict.keys(obj)) if isinstance(obj, dict) else list(set.__iter__(obj)) if isinstance(obj, set) else list(deque.__iter__(obj))
+    hs = []
+    if kind != 'deque':
+        for k in keys[:64]:
+            try:
+                hs.append(hash(k) & 0xFFFFFFFF)
+            except TypeError:
+                hs.append(0)
+    r.rec(obj, kind, 'build', hsh=n if kind != 'deque' else 0, read=n,
+          extra=dict(vals=[_short(k)[:40] for k in keys[:64]], hs=hs))
+
+
+def _list_cap(lst):
+    # sys.getsizeof grows with the allocated capacity of the list, not with its length.
+    try:
+        return sys.getsizeof(lst)
+    except Exception:
+        return 0
+
+
+class _LList(list):
+    def __contains__(self, x):
+        r = _r()
+        try:
+            i = list.index(self, x)
+        except ValueError:
+            i = -1
+        if r:
+            n = len(self)
+            r.rec(self, 'list', 'in', x, i, compare=(i + 1 if i >= 0 else n), seq=('in', x))
+        return i >= 0
+
+    def index(self, x, *a):
+        r = _r()
+        try:
+            i = list.index(self, x, *a)
+        except ValueError:
+            if r: r.rec(self, 'list', 'index', x, -1, compare=len(self), seq=('index', x))
+            raise
+        if r: r.rec(self, 'list', 'index', x, i, compare=i + 1, seq=('index', x))
+        return i
+
+    def count(self, x):
+        c = list.count(self, x)
+        r = _r()
+        if r: r.rec(self, 'list', 'count', x, c, compare=len(self), seq=('count', x))
+        return c
+
+    def append(self, x):
+        r = _pre(self, 'list')
+        before = _list_cap(self)
+        list.append(self, x)
+        if r: r.rec(self, 'list', 'append', x, len(self) - 1, resized=_list_cap(self) != before, mutates=True, seq=('append', x),
+                    extra=dict(cap=(_list_cap(self) - sys.getsizeof([])) // 8))
+
+    def extend(self, it):
+        r = _pre(self, 'list')
+        items = list(it)
+        list.extend(self, items)
+        if r: r.rec(self, 'list', 'extend', len(items), mutates=True, seq=('extend', items))
+
+    def insert(self, i, x):
+        r = _pre(self, 'list')
+        n = len(self)
+        j = max(0, min(n, i if i >= 0 else n + i))
+        list.insert(self, i, x)
+        if r: r.rec(self, 'list', 'insert0' if j == 0 and n else 'insert', x, j, shift=n - j, mutates=True,
+                    seq=('append', x) if j == n else ('insert', (j, x)))
+
+    def pop(self, i=-1):
+        r = _pre(self, 'list')
+        n = len(self)
+        j = i if i >= 0 else n + i
+        v = list.pop(self, i)
+        if r: r.rec(self, 'list', 'pop0' if j == 0 else 'pop', v, j, shift=max(0, n - 1 - j), mutates=True,
+                    seq=('pop', 0 if j == 0 else -1 if j == n - 1 else j))
+        return v
+
+    def remove(self, x):
+        r = _pre(self, 'list')
+        try:
+            i = list.index(self, x)
+        except ValueError:
+            i = -1
+        n = len(self)
+        list.remove(self, x)
+        if r: r.rec(self, 'list', 'remove', x, i, compare=i + 1, shift=n - 1 - i, mutates=True, seq=('remove', x))
+
+    def __iter__(self):
+        r = _r()
+        if r: r.rec(self, 'list', 'iter', read=len(self), seq=('iter', None))
+        return list.__iter__(self)
+
+    def __setitem__(self, k, v):
+        list.__setitem__(self, k, v)
+        r = _r()
+        if r and not r.quiet:
+            r.label(self, 'list'); r.version[r.labels[id(self)]] += 1
+
+    def __delitem__(self, k):
+        list.__delitem__(self, k)
+        r = _r()
+        if r and not r.quiet:
+            r.label(self, 'list'); r.version[r.labels[id(self)]] += 1
+
+    def __iadd__(self, other):
+        self.extend(other)
+        return self
+
+    def sort(self, *a, **kw):
+        list.sort(self, *a, **kw)
+        r = _r()
+        if r: r.rec(self, 'list', 'sort', read=len(self), mutates=True, seq=('sort', None))
+
+    def reverse(self):
+        list.reverse(self)
+        r = _r()
+        if r: r.rec(self, 'list', 'reverse', read=len(self), mutates=True)
+
+    def clear(self):
+        list.clear(self)
+        r = _r()
+        if r: r.rec(self, 'list', 'clear', mutates=True, seq=('clear', None))
+
+
+def _set_table(n):
+    """Table size of a CPython set after n one-by-one insertions (resize when fill*5 >= mask*3)."""
+    size = 8
+    while True:
+        limit = ((size - 1) * 3 + 4) // 5
+        if n < limit:
+            return size
+        target = limit * 4 if limit <= 50000 else limit * 2
+        size = 8
+        while size <= target:
+            size <<= 1
+
+
+class _LSet(set):
+    def __init__(self, it=()):
+        set.__init__(self, it)
+        _built(self, 'set')
+
+    def add(self, x):
+        r = _pre(self, 'set')
+        before = len(self)
+        set.add(self, x)
+        if r:
+            n = len(self)
+            r.rec(self, 'set', 'add', x, hsh=1, resized=n != before and _set_table(n) != _set_table(before), mutates=n != before, seq=('add', x))
+
+    def __contains__(self, x):
+        v = set.__contains__(self, x)
+        r = _r()
+        if r: r.rec(self, 'set', 'in', x, 1 if v else -1, hsh=1, seq=('in', x))
+        return v
+
+    def discard(self, x):
+        set.discard(self, x)
+        r = _r()
+        if r: r.rec(self, 'set', 'discard', x, hsh=1, mutates=True, seq=('discard', x))
+
+    def remove(self, x):
+        set.remove(self, x)
+        r = _r()
+        if r: r.rec(self, 'set', 'remove', x, hsh=1, mutates=True, seq=('discard', x))
+
+
+class _LDeque(deque):
+    def __init__(self, it=(), maxlen=None):
+        deque.__init__(self, it, maxlen)
+        _built(self, 'deque')
+
+    def append(self, x):
+        deque.append(self, x)
+        r = _r()
+        if r: r.rec(self, 'deque', 'append', x, mutates=True, seq=('append', x))
+
+    def appendleft(self, x):
+        deque.appendleft(self, x)
+        r = _r()
+        if r: r.rec(self, 'deque', 'appendleft', x, mutates=True, seq=('insert', (0, x)))
+
+    def pop(self):
+        v = deque.pop(self)
+        r = _r()
+        if r: r.rec(self, 'deque', 'pop', v, mutates=True, seq=('pop', -1))
+        return v
+
+    def popleft(self):
+        v = deque.popleft(self)
+        r = _r()
+        if r: r.rec(self, 'deque', 'popleft', v, 0, mutates=True, seq=('pop', 0))
+        return v
+
+    def __contains__(self, x):
+        n = len(self)
+        i = -1
+        for j, v in enumerate(deque.__iter__(self)):
+            if v == x:
+                i = j
+                break
+        r = _r()
+        if r: r.rec(self, 'deque', 'in', x, i, compare=(i + 1 if i >= 0 else n), seq=('in', x))
+        return i >= 0
+
+
+class _LDict(dict):
+    _kind = 'dict'
+
+    def __init__(self, *a, **kw):
+        dict.__init__(self, *a, **kw)
+        _built(self, self._kind)
+
+    def __getitem__(self, k):
+        r = _r()
+        if r: r.rec(self, self._kind, 'get', k, hsh=1, seq=('get', k))
+        return dict.__getitem__(self, k)
+
+    def get(self, k, d=None):
+        r = _r()
+        if r: r.rec(self, self._kind, 'get', k, hsh=1, seq=('get', k))
+        return dict.get(self, k, d)
+
+    def __contains__(self, k):
+        v = dict.__contains__(self, k)
+        r = _r()
+        if r: r.rec(self, self._kind, 'in', k, 1 if v else -1, hsh=1, seq=('in', k))
+        return v
+
+    def __setitem__(self, k, v):
+        new = not dict.__contains__(self, k)
+        dict.__setitem__(self, k, v)
+        r = _r()
+        if r: r.rec(self, self._kind, 'set', k, hsh=1, mutates=True, resized=new and _set_table(len(self)) != _set_table(len(self) - 1))
+
+
+class _LCounter(Counter):
+    def __init__(self, *a, **kw):
+        Counter.__init__(self, *a, **kw)
+        _built(self, 'Counter')
+
+    def __getitem__(self, k):
+        r = _r()
+        if r: r.rec(self, 'Counter', 'get', k, hsh=1, seq=('count', k))
+        return Counter.__getitem__(self, k)
+
+
+def _agg_wrapper(name, fn):
+    def wrapped(*a, **kw):
+        r = _r()
+        target = a[0] if a else None
+        if r and isinstance(target, _LList) and not r.quiet:
+            r.rec(target, 'list', name, read=len(target), seq=(name, None))
+            r.quiet += 1
+            try:
+                return fn(*a, **kw)
+            finally:
+                r.quiet -= 1
+        return fn(*a, **kw)
+    wrapped.__name__ = name
+    return wrapped
+
+
+class _Instrument(ast.NodeTransformer):
+    """Wraps list/set/dict displays and comprehensions so locally built collections are recorded too."""
+    def _wrap(self, node, name):
+        self.generic_visit(node)
+        return ast.copy_location(ast.Call(ast.Name(name, ast.Load()), [node], []), node)
+
+    def visit_List(self, node):
+        return self._wrap(node, '__sc_L') if isinstance(node.ctx, ast.Load) else self.generic_visit(node)
+
+    def visit_ListComp(self, node):
+        return self._wrap(node, '__sc_L')
+
+    def visit_Set(self, node):
+        return self._wrap(node, '__sc_S')
+
+    def visit_SetComp(self, node):
+        return self._wrap(node, '__sc_S')
+
+    def visit_Dict(self, node):
+        return self._wrap(node, '__sc_D')
+
+    def visit_DictComp(self, node):
+        return self._wrap(node, '__sc_D')
+
+
+def _load_instrumented(src, fname):
+    tree = _Instrument().visit(ast.parse(src))
+    ast.fix_missing_locations(tree)
+    ns = {'__name__': '__structscope__'}
+    exec(compile(tree, _USER_FILE, 'exec'), ns)
+    import builtins
+    ns.update(__sc_L=_LList, __sc_S=_LSet, __sc_D=_LDict, list=_LList, set=_LSet, dict=_LDict,
+              deque=_LDeque, Counter=_LCounter, **{k: _agg_wrapper(k, getattr(builtins, k)) for k in _AGG})
+    return ns[fname]
+
+
+def _wrap_arg(v):
+    if isinstance(v, list):
+        return _LList(v)
+    return v
+
+
+def _memo_key(v, rec):
+    if isinstance(v, (_LList, _LSet, _LDict, _LDeque)):
+        lab = rec.labels.get(id(v))
+        return ('obj', lab or id(v), rec.version.get(lab, 0))
+    try:
+        return repr(v)[:120]
+    except Exception:
+        return id(v)
+
+
+def oplog(src, fname, args, limit=400, synth=False, budget=4.0):
+    global _REC
+    fn = _load_instrumented(src, fname)
+    rec = _Recorder(limit=limit)
+    calls = Counter()
+    first = {}
+    deadline = time.perf_counter() + budget
+
+    def prof(frame, event, arg):
+        if event == 'call' and frame.f_code.co_filename == _USER_FILE and not frame.f_code.co_name.startswith('<'):
+            co = frame.f_code
+            key = (co.co_name,) + tuple(_memo_key(frame.f_locals.get(v), rec) for v in co.co_varnames[:co.co_argcount])
+            calls[key] += 1
+            first.setdefault(key, frame.f_back.f_lineno if frame.f_back and frame.f_back.f_code.co_filename == _USER_FILE else co.co_firstlineno)
+            if time.perf_counter() > deadline:
+                raise ProfileBudget()
+
+    error, partial = None, False
+    _REC = rec
+    try:
+        argv = [_wrap_arg(v) for v in copy.deepcopy(args)]
+        pnames = fn.__code__.co_varnames[:fn.__code__.co_argcount]
+        for v, pname in zip(argv, pnames):
+            if isinstance(v, _LList):
+                rec.label(v, 'list', pname)
+        with contextlib.redirect_stdout(LimitedOutput()):
+            sys.setprofile(prof)
+            try:
+                fn(*argv)
+            finally:
+                sys.setprofile(None)
+    except ProfileBudget:
+        partial = True
+    except Exception as e:
+        error = type(e).__name__ + ': ' + str(e)
+    finally:
+        _REC = None
+
+    out = dict(ops=rec.ops, truncated=len(rec.ops) >= limit, partial=partial, error=error,
+               structs={k: dict(type=v['type'], name=v['name'], init=v['init'], initLen=v['initLen'],
+                                totals=v['totals'], profile=dict(v['profile'])) for k, v in rec.structs.items()},
+               redundant=_redundancy(rec), memo=_memo_report(calls, first))
+    if synth:
+        out['synth'] = synthesize(rec)
+    return out
+
+
+def _redundancy(rec):
+    """Toddler-style: the same unchanged container read again and again from the same line."""
+    groups = {}
+    for (lab, ver, line, op), (count, cost) in rec.scans.items():
+        g = groups.setdefault((lab, line, op), dict(struct=lab, line=line, op=op, scans=0, repeated=0, cost=0, versions=0))
+        g['scans'] += count
+        g['cost'] += cost
+        g['versions'] += 1
+        if count > 1:
+            g['repeated'] += count - 1
+    out = []
+    for g in groups.values():
+        if (g['repeated'] >= 2 or g['scans'] >= 10) and g['cost'] >= 20 * g['scans'] ** 0.5:
+            g['unchanged'] = g['versions'] == 1
+            g['type'] = rec.structs[g['struct']]['type']
+            out.append(g)
+    out.sort(key=lambda g: -g['cost'])
+    return out[:8]
+
+
+def _memo_report(calls, first):
+    by_fn = {}
+    for key, c in calls.items():
+        d = by_fn.setdefault(key[0], dict(func=key[0], calls=0, distinct=0, repeated=0, line=first.get(key)))
+        d['calls'] += c
+        d['distinct'] += 1
+        d['repeated'] += c - 1
+    return sorted([d for d in by_fn.values() if d['repeated'] >= 3 and d['repeated'] >= d['calls'] * 0.2], key=lambda d: -d['repeated'])
+
+
+# --- Limited structure synthesis (Cozy, PLDI'16): choose components from the recorded workload.
+
+_SYNTH_PARTS = {
+    'deque': ('collections.deque', 'baştan çıkarma/ekleme O(1)'),
+    'set': ('set (üyelik indeksi)', 'üyelik O(1) ortalama'),
+    'counter': ('Counter (sayım indeksi)', 'count O(1) ortalama'),
+    'pos': ('dict (değer → ilk konum)', 'index O(1) ortalama'),
+    'total': ('tutulan toplam', 'sum O(1)'),
+    'sorted': ('sıralı liste + bisect', 'sorted() kopyası O(n), ekleme O(n) ama sıralama yok'),
+    'heap': ('heapq (min yığını)', 'min O(1), ekleme O(log n)'),
+}
+
+
+def _design(profile):
+    p = profile
+    queries = p.get('in', 0) + p.get('count', 0) + p.get('index', 0) + p.get('sum', 0) + p.get('min', 0) + p.get('max', 0) + p.get('sorted', 0)
+    if p.get('pop0', 0) + p.get('insert0', 0) + queries == 0:
+        return None
+    parts = []
+    removes = p.get('remove', 0)
+    front = p.get('pop0', 0) + p.get('insert0', 0)
+    middle = p.get('insert', 0)
+    if front and not middle:
+        parts.append('deque')
+    if p.get('count', 0) or (p.get('in', 0) and removes):
+        parts.append('counter')
+    elif p.get('in', 0):
+        parts.append('set' if not (front or p.get('pop', 0) or removes) else 'counter')
+    if p.get('index', 0) and not (front or removes or middle or p.get('pop', 0)):
+        parts.append('pos')
+    if p.get('sum', 0):
+        parts.append('total')
+    if p.get('min', 0) and not (front or removes or p.get('max', 0) or p.get('pop', 0)):
+        parts.append('heap')
+    if p.get('sorted', 0) and not front:
+        parts.append('sorted')
+    return parts or None
+
+
+_METHOD_OPS = {'append': ('append', 'extend'), '__contains__': ('in',), 'count': ('count',), 'index': ('index',),
+               'pop': ('pop', 'pop0'), 'insert': ('insert', 'insert0'), 'remove': ('remove',), 'toplam': ('sum',),
+               'en_kucuk': ('min',), 'en_buyuk': ('max',), 'sirali': ('sorted',)}
+
+
+def _trim_methods(code, profile):
+    """Keep only the methods the recorded workload uses (plus construction and iteration)."""
+    used = {m for m, ops in _METHOD_OPS.items() if any(profile.get(o) for o in ops)}
+    if used & {'pop', 'remove'}:
+        used.add('_cikti')
+    keep, out, skip = {'__init__', '__iter__', '__len__'} | used, [], False
+    for line in code.split('\n'):
+        if line.startswith('    def '):
+            name = line[8:].split('(')[0]
+            skip = name not in keep
+        elif line and not line.startswith(' '):
+            skip = False
+        if not skip:
+            out.append(line)
+    text = '\n'.join(out)
+    while '\n\n\n\n' in text:
+        text = text.replace('\n\n\n\n', '\n\n\n')
+    return text.rstrip() + '\n'
+
+
+def _synth_code(parts):
+    base = 'deque' if 'deque' in parts else 'list'
+    sorted_mode = 'sorted' in parts
+    L = ['import bisect' if sorted_mode else None, 'import heapq' if 'heap' in parts else None,
+         'from collections import Counter, deque' if (base == 'deque' or 'counter' in parts) else None]
+    L = [x for x in L if x]
+    L += ['', '', 'class OzelYapi:', '    """StructScope önerisi: kaydedilen işlemlere göre birleştirilmiş yapı."""', '',
+          '    def __init__(self, veri=()):',
+          f'        self._veri = {"deque(veri)" if base == "deque" else "sorted(veri)" if sorted_mode else "list(veri)"}']
+    if 'set' in parts: L.append('        self._kume = set(self._veri)')
+    if 'counter' in parts: L.append('        self._sayim = Counter(self._veri)')
+    if 'pos' in parts:
+        L.append('        self._konum = {}')
+        L.append('        for i, x in enumerate(self._veri):')
+        L.append('            self._konum.setdefault(x, i)')
+    if 'total' in parts: L.append('        self._toplam = sum(self._veri)')
+    if 'heap' in parts: L += ['        self._yigin = list(self._veri)', '        heapq.heapify(self._yigin)']
+    L += ['', '    def append(self, x):']
+    if sorted_mode:
+        L.append('        bisect.insort(self._veri, x)')
+    else:
+        if 'pos' in parts: L.append('        self._konum.setdefault(x, len(self._veri))')
+        L.append('        self._veri.append(x)')
+    if 'set' in parts: L.append('        self._kume.add(x)')
+    if 'counter' in parts: L.append('        self._sayim[x] += 1')
+    if 'total' in parts: L.append('        self._toplam += x')
+    if 'heap' in parts: L.append('        heapq.heappush(self._yigin, x)')
+    L += ['', '    def _cikti(self, x):']
+    if 'counter' in parts: L += ['        self._sayim[x] -= 1', '        if not self._sayim[x]:', '            del self._sayim[x]']
+    if 'set' in parts: L.append('        self._kume.discard(x)')
+    if 'total' in parts: L.append('        self._toplam -= x')
+    L.append('        return x')
+    L += ['', '    def pop(self, i=-1):']
+    if base == 'deque':
+        L.append('        return self._cikti(self._veri.popleft() if i == 0 else self._veri.pop())')
+    else:
+        L.append('        return self._cikti(self._veri.pop(i))')
+    L += ['', '    def insert(self, i, x):']
+    if base == 'deque':
+        L.append('        self._veri.appendleft(x) if i == 0 else self._veri.insert(i, x)')
+    else:
+        L.append('        self._veri.insert(i, x)')
+    if 'set' in parts: L.append('        self._kume.add(x)')
+    if 'counter' in parts: L.append('        self._sayim[x] += 1')
+    if 'total' in parts: L.append('        self._toplam += x')
+    L += ['', '    def remove(self, x):', '        self._veri.remove(x)', '        self._cikti(x)']
+    L += ['', '    def __contains__(self, x):']
+    L.append('        return x in self._kume' if 'set' in parts else '        return self._sayim[x] > 0' if 'counter' in parts else '        return x in self._veri')
+    L += ['', '    def count(self, x):']
+    L.append('        return self._sayim[x]' if 'counter' in parts else '        return self._veri.count(x)')
+    L += ['', '    def index(self, x):']
+    L.append('        return self._konum[x]' if 'pos' in parts else '        return self._veri.index(x)')
+    L += ['', '    def toplam(self):', '        return self._toplam' if 'total' in parts else '        return sum(self._veri)']
+    L += ['', '    def en_kucuk(self):', '        return self._yigin[0]' if 'heap' in parts else '        return self._veri[0]' if sorted_mode else '        return min(self._veri)']
+    L += ['', '    def en_buyuk(self):', '        return self._veri[-1]' if sorted_mode else '        return max(self._veri)']
+    L += ['', '    def sirali(self):', '        return list(self._veri)' if sorted_mode else '        return sorted(self._veri)']
+    L += ['', '    def __iter__(self):', '        return iter(self._veri)', '', '    def __len__(self):', '        return len(self._veri)']
+    return '\n'.join(L) + '\n'
+
+
+class _Plain:
+    """Baseline for the replay: the same API answered by a plain list, as the original code does."""
+    def __init__(self, veri=()):
+        self._veri = list(veri)
+    def append(self, x): self._veri.append(x)
+    def pop(self, i=-1): return self._veri.pop(i)
+    def insert(self, i, x): self._veri.insert(i, x)
+    def remove(self, x): self._veri.remove(x)
+    def __contains__(self, x): return x in self._veri
+    def count(self, x): return self._veri.count(x)
+    def index(self, x): return self._veri.index(x)
+    def toplam(self): return sum(self._veri)
+    def en_kucuk(self): return min(self._veri)
+    def en_buyuk(self): return max(self._veri)
+    def sirali(self): return sorted(self._veri)
+    def __iter__(self): return iter(self._veri)
+    def __len__(self): return len(self._veri)
+
+
+def _replay(obj, seq, sorted_mode=False):
+    out = []
+    for op, a in seq:
+        try:
+            if op == 'in': out.append(a in obj)
+            elif op == 'count': out.append(obj.count(a))
+            elif op == 'index': out.append(obj.index(a))
+            elif op == 'append': obj.append(a)
+            elif op == 'extend':
+                for x in a: obj.append(x)
+            elif op == 'insert': obj.insert(*a)
+            elif op == 'pop': out.append(obj.pop(a))
+            elif op == 'remove': obj.remove(a)
+            elif op == 'sum': out.append(obj.toplam())
+            elif op == 'min': out.append(obj.en_kucuk())
+            elif op == 'max': out.append(obj.en_buyuk())
+            elif op == 'sorted': out.append(obj.sirali())
+            elif op == 'iter': out.append(len(obj) if sorted_mode else list(obj))
+            else: return None
+        except (ValueError, IndexError) as e:
+            out.append(type(e).__name__)
+    return out
+
+
+_REPLAYABLE = {'in', 'count', 'index', 'append', 'extend', 'insert', 'pop', 'remove', 'sum', 'min', 'max', 'sorted', 'iter'}
+
+
+def synthesize(rec):
+    best = None
+    for lab, st in rec.structs.items():
+        if st['type'] != 'list':
+            continue
+        seq = rec.seq.get(lab, [])
+        if not seq or any(op not in _REPLAYABLE for op, _ in seq):
+            continue
+        profile = dict(st['profile'])
+        parts = _design(profile)
+        if not parts:
+            continue
+        cost = st['totals']['compare'] + st['totals']['shift'] + st['totals']['read']
+        if best is None or cost > best[0]:
+            best = (cost, lab, st, seq, profile, parts)
+    if best is None:
+        return None
+    _, lab, st, seq, profile, parts = best
+    # Middle pops/inserts are not supported by the deque component.
+    if 'deque' in parts and any((op == 'pop' and a not in (0, -1)) or (op == 'insert' and a[0] != 0) for op, a in seq):
+        parts = [p for p in parts if p != 'deque']
+    code = _synth_code(parts)
+    ns = {}
+    exec(compile(code, '<OzelYapi>', 'exec'), ns)
+    klass = ns['OzelYapi']
+    init = st['initValues']
+    sorted_mode = 'sorted' in parts
+    # Order-sensitive results (iteration, index, pop) are not comparable with a sorted base.
+    if sorted_mode and any(op in ('index', 'pop', 'insert') for op, _ in seq):
+        parts = [p for p in parts if p != 'sorted']
+        code = _synth_code(parts); ns = {}; exec(compile(code, '<OzelYapi>', 'exec'), ns); klass = ns['OzelYapi']; sorted_mode = False
+    a = _replay(_Plain(init), seq, sorted_mode)
+    b = _replay(klass(init), seq, sorted_mode)
+    same = a is not None and a == b
+
+    def timeit(factory):
+        samples = []
+        for _ in range(5):
+            obj = factory(init)
+            gc.collect()
+            t0 = time.perf_counter()
+            _replay(obj, seq, sorted_mode)
+            samples.append(time.perf_counter() - t0)
+        return statistics.median(samples), samples
+    tb, sb = timeit(_Plain)
+    ts, ss = timeit(klass)
+    return dict(struct=lab, parts=[dict(id=p, name=_SYNTH_PARTS[p][0], gain=_SYNTH_PARTS[p][1]) for p in parts], code=_trim_methods(code, profile),
+                ops=len(seq), profile=profile, same=same, baseline=tb, synth=ts, samplesBase=sb, samplesSynth=ss,
+                truncated=rec.truncated, initLen=len(init))
+
+
+# --- Workload-based selection (Brainy / CollectionSwitch): per-operation costs measured on this device.
+
+_CAL_OPS = {
+    'list': {'in': 'x in d', 'append': 'd.append(x)', 'pop0': 'd.pop(0); d.append(x)', 'insert0': 'd.insert(0, x); d.pop()',
+             'count': 'd.count(x)', 'index': 'd.index(y)', 'remove': 'd.remove(y); d.append(y)', 'pop': 'd.pop(); d.append(x)',
+             'iter': 'for _ in d: pass', 'sum': 'sum(d)', 'min': 'min(d)', 'max': 'max(d)', 'sorted': 'sorted(d)'},
+    'deque': {'in': 'x in d', 'append': 'd.append(x)', 'pop0': 'd.popleft(); d.append(x)', 'insert0': 'd.appendleft(x); d.pop()',
+              'count': 'd.count(x)', 'index': 'd.index(y)', 'remove': 'd.remove(y); d.append(y)', 'pop': 'd.pop(); d.append(x)',
+              'iter': 'for _ in d: pass', 'sum': 'sum(d)', 'min': 'min(d)', 'max': 'max(d)', 'sorted': 'sorted(d)'},
+    'set': {'in': 'x in d', 'append': 'd.add(x)', 'remove': 'd.discard(y); d.add(y)', 'iter': 'for _ in d: pass',
+            'sum': 'sum(d)', 'min': 'min(d)', 'max': 'max(d)', 'sorted': 'sorted(d)'},
+    'Counter': {'in': 'd[x] > 0', 'append': 'd[x] += 1', 'count': 'd[x]', 'remove': 'd[y] -= 1; d[y] += 1',
+                'iter': 'for _ in d.elements(): pass', 'sum': 'sum(d.elements())', 'min': 'min(d)', 'max': 'max(d)', 'sorted': 'sorted(d.elements())'},
+}
+# Semantics each structure keeps: set loses order and duplicates, Counter loses order.
+_CAL_NOTES = {'list': 'sıra ve tekrar korunur', 'deque': 'sıra ve tekrar korunur', 'set': 'sıra ve tekrarlar kaybolur',
+              'Counter': 'tekrarlar korunur, sıra kaybolur'}
+
+
+def calibrate(sizes=(16, 256, 4096), budget=0.004):
+    ctor = {'list': list, 'deque': deque, 'set': set, 'Counter': Counter}
+    out = {}
+    for kind, ops in _CAL_OPS.items():
+        out[kind] = {}
+        for op, stmt in ops.items():
+            code = compile(stmt, '<cal>', 'exec')
+            row = []
+            for n in sizes:
+                d = ctor[kind](range(n))
+                env = {'d': d, 'x': n // 2 + 1, 'y': n // 2}
+                count, t0 = 0, time.perf_counter()
+                while True:
+                    exec(code, env)
+                    count += 1
+                    el = time.perf_counter() - t0
+                    if el > budget or count >= 20000:
+                        break
+                row.append(el / count)
+            out[kind][op] = row
+    return dict(sizes=list(sizes), cost=out, notes=_CAL_NOTES)
+
+
+# --- Performance time machine: pull one function (and what it needs) out of a whole file.
+
+def extract(src, fname):
+    try:
+        tree = ast.parse(src)
+    except SyntaxError as e:
+        return dict(found=False, reason=f'Dosya bu sürümde ayrıştırılamadı (satır {e.lineno}).')
+    funcs = {n.name: n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+    if fname not in funcs:
+        return dict(found=False, reason=f'`{fname}` bu sürümde yok.')
+    target = funcs[fname]
+    if isinstance(target, ast.AsyncFunctionDef):
+        return dict(found=False, reason='async fonksiyonlar ölçülmez.')
+    # Helpers defined in the same file and called by the function are taken along.
+    need, todo = {fname}, [target]
+    while todo:
+        node = todo.pop()
+        for sub in ast.walk(node):
+            if isinstance(sub, ast.Name) and sub.id in funcs and sub.id not in need:
+                need.add(sub.id); todo.append(funcs[sub.id])
+    std = getattr(sys, 'stdlib_module_names', set())
+    parts = []
+    for n in tree.body:
+        if isinstance(n, ast.Import) and all(a.name.split('.')[0] in std for a in n.names):
+            parts.append(ast.get_source_segment(src, n))
+        elif isinstance(n, ast.ImportFrom) and n.module and n.level == 0 and n.module.split('.')[0] in std:
+            parts.append(ast.get_source_segment(src, n))
+        elif isinstance(n, ast.Assign) and all(isinstance(t, ast.Name) for t in n.targets):
+            try:
+                ast.literal_eval(n.value)
+                parts.append(ast.get_source_segment(src, n))
+            except Exception:
+                pass
+        elif isinstance(n, ast.FunctionDef) and n.name in need:
+            parts.append(ast.get_source_segment(src, n))
+    code = '\n\n'.join(p for p in parts if p)
+    params = [a.arg for a in target.args.args]
+    if not 1 <= len(params) <= 3:
+        return dict(found=False, reason='Fonksiyon 1–3 parametreli olmalı.')
+    return dict(found=True, src=code + '\n', params=params, lines=len(code.splitlines()))
+
+
 def validate_custom(raw, k):
     a = json.loads(raw) if isinstance(raw, str) else raw
     if not isinstance(a, list) or len(a) != k:
@@ -1451,6 +2282,35 @@ def validate_custom(raw, k):
     if len(result(a)) > 30000:
         raise ValueError('Özel test girdisi en fazla 30.000 karakter olabilir.')
     return a
+
+
+MAX_LAB_ITEMS = 400_000
+
+
+def _lab_args(m):
+    """Arguments for an experiment: explicit lists (worst-case hunter), the custom input or generated lists."""
+    if m.get('args') is not None:
+        a = m['args']
+        if not isinstance(a, list) or len(a) != m['k']:
+            raise ValueError(f'Girdi {m["k"]} parametre değeri içermeli.')
+        if _size_of(a) > MAX_LAB_ITEMS:
+            raise ValueError('Deney girdisi çok büyük.')
+        return a
+    q = m['queries']
+    if isinstance(m.get('nq'), int):
+        q = max(1, min(int(m['nq']), 100_000))
+    if q == 'custom':
+        return validate_custom(m['custom'], m['k'])
+    seed = m['seed'] if isinstance(m.get('seed'), int) else m['n'] * 7 + 1
+    return make_args(m['n'], m['k'], seed, m['scenario'], q)
+
+
+def _shake(seed):
+    """Stabilizer-style perturbation: random-sized live allocations move where the measured objects land."""
+    if not isinstance(seed, int):
+        return None
+    rnd = random.Random(seed)
+    return [bytearray(rnd.randrange(16, 4096)) for _ in range(rnd.randrange(1, 64))]
 
 
 def dispatch(raw):
@@ -1476,11 +2336,14 @@ def _dispatch(raw):
         return result(verify(m['src'], m['alt'], m['fname'], test_cases(m['k'], a, m['scenario'], m['queries'])))
     if op == 'trace':
         return result(trace(m['src'], m['fname'], validate_custom(m['custom'], m['k'])))
-    if op in ('bench', 'memory', 'profile'):
-        q = m['queries']
-        if isinstance(m.get('nq'), int):
-            q = max(1, min(int(m['nq']), 100_000))
-        args = validate_custom(m['custom'], m['k']) if q == 'custom' else make_args(m['n'], m['k'], m['n'] * 7 + 1, m['scenario'], q)
+    if op == 'calibrate':
+        return result(calibrate())
+    if op == 'extract':
+        return result(extract(m['src'], m['fname']))
+    if op in ('bench', 'memory', 'profile', 'oplog'):
+        args = _lab_args(m)
+        if op == 'oplog':
+            return result(oplog(m['src'], m['fname'], args, limit=max(10, min(int(m.get('limit', 400)), 2000)), synth=bool(m.get('synth'))))
         if op == 'memory':
             return result(dict(peak=memory(m['src'], m['fname'], args)))
         if op == 'profile':
@@ -1488,7 +2351,11 @@ def _dispatch(raw):
         try:
             repeats = max(1, min(int(m.get('repeats', 5)), 9))
             cap = float(m.get('cap', 0.5))
-            return result(bench(m['src'], m['fname'], args, repeats=repeats, cap=cap, finding=m.get('finding')))
+            ballast = _shake(m.get('shake'))
+            try:
+                return result(bench(m['src'], m['fname'], args, repeats=repeats, cap=cap, finding=m.get('finding'), target=m.get('target')))
+            finally:
+                del ballast
         except Exception as e:
             return result(dict(err=type(e).__name__ + ': ' + str(e)))
     raise ValueError('Bilinmeyen işlem')

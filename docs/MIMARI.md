@@ -28,6 +28,11 @@ Her istek `{op, ...}` biçiminde bir JSON nesnesidir; çekirdek bir JSON nesnesi
 | `bench` | `src`, `fname`, `n`, `k`, `scenario`, `queries`, `custom`, `finding` | medyan, min, maks, ham örnekler, isteğe bağlı hazırlık/gövde |
 | `memory` | `bench` ile aynı | `peak` bayt veya `null` |
 | `trace` | `src`, `fname`, `k`, `custom` | satır olayları (en fazla 160) |
+| `oplog` | `bench` ile aynı + `limit`, `synth` | koleksiyon işlemleri, yapı başına toplamlar ve işlem profili, tekrarlanan taramalar, tekrar çağrılar, isteğe bağlı yapı sentezi (yalnızca Python) |
+| `calibrate` | – | list/deque/set/Counter için işlem başına süre (16, 256, 4096 eleman) |
+| `extract` | `src` (bütün dosya), `fname` | fonksiyon + çağırdığı yardımcılar + standart kitaplık importları (zaman makinesi) |
+
+`bench`, `memory`, `profile` ve `oplog` ayrıca şunları kabul eder: `args` (hazır parametre listeleri, kötü girdi avcısı), `seed` (girdi tohumu), `shake` (ölçümden önce rastgele boyutlu bellek ayırarak yerleşimi değiştirir) ve `target` (tek ölçüm örneğinin hedef süresi, çok küçük girdiler için).
 
 Bir bulgu (`finding`) en az şu alanları taşır: `id`, `kind`, `name`, `lineNos`, `safe`, `inLoop`. Güvenli dönüşümlerde `altSrc`, öneri olanlarda `reason` ve isteğe bağlı `hint`, statik modda `static: true`, `where` ve `examples[]` bulunur.
 

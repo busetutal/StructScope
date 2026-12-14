@@ -268,6 +268,25 @@ sequenceDiagram
 
 Kullanıcı kodu ana iş parçacığında hiç çalışmaz. Her Worker isteği 25 saniyede, motor yüklemesi 90 saniyede kesilir; böylece sonsuz döngü sayfayı kilitlemez.
 
+## Laboratuvar: makalelerden uyarlanan deneyler (v2.7)
+
+Analizden sonra açılan **Laboratuvar** kartı ve her öneri kartının altındaki iki deney, yazılım mühendisliği ve sistem araştırmalarındaki fikirleri tarayıcıya taşır. Hepsi isteğe bağlıdır, kodu değiştirmez ve yalnızca ölçüp önerir.
+
+| Deney | Kullanıcının gördüğü | Dayandığı çalışma |
+|---|---|---|
+| **Kırılma noktası** | Boyut ikiye katlanarak ölçülür, yedi karmaşıklık modeli uydurulur: "Ölçülen O(n²) · ≈ 9.300 kayıtta 1 saniyeyi aşar · set ile bu sınır ≈ 4,8 milyona çıkıyor" | trend-prof ([FSE'07](https://doi.org/10.1145/1287624.1287681)), Algorithmic Profiling ([PLDI'12](https://sape.inf.usi.ch/publications/pldi12)) |
+| **Kesişim noktası** | Alternatifin tam olarak hangi boyuttan itibaren öne geçtiği (ör. "n ≈ 6'dan itibaren set daha hızlı"), ikiye katlama + ikili arama ile | CollectionSwitch ([CGO'18](https://doi.org/10.1145/3168825)) |
+| **Kötü girdi avcısı** | Fonksiyonu en çok yavaşlatan girdi kalıbını arar ve tarif eder ("artan sıralı, tekrar yok, ikinci listeyle hiç ortak eleman yok"); kalıp büyütülüp büyümesi rastgele girdiyle karşılaştırılır | PerfFuzz ([ISSTA'18](https://doi.org/10.1145/3213846.3213874)), Singularity ([FSE'18](https://doi.org/10.1145/3236024.3236039)) |
+| **Bu ölçüm güvenilir mi?** | Sıra, girdi ve bellek yerleşimi rastgeleleştirilerek 12 tur; bootstrap güven aralığı, Mann–Whitney p değeri ve kodun kendisiyle A/A testi: "✓ Gerçek: set 130× hızlı (%95 GA 129×–137×)" veya "✗ Gürültü" | Stabilizer ([ASPLOS'13](https://doi.org/10.1145/2451116.2451141)) |
+| **Tekrarlanan iş** | Kod izleyen koleksiyonlarla çalıştırılır; değişmeyen bir yapının aynı satırdan tekrar tekrar tarandığı yerler ve aynı argümanla tekrar çağrılan fonksiyonlar (→ `lru_cache`) | Toddler ([ICSE'13](https://doi.org/10.1109/ICSE.2013.6606602)) |
+| **Akıllı seçici** | Kaydedilen işlem profili × bu cihazda ölçülen işlem başına maliyet → list / deque / set / Counter için tahmini süre | Brainy ([PLDI'11](https://doi.org/10.1145/1993498.1993509)), CollectionSwitch |
+| **Özel yapı sentezi** | İş yüküne göre bileşenleri birleştiren bir sınıf önerir (ör. deque + Counter, tutulan toplam + heapq); kaydedilen işlem dizisi iki yapıda oynatılıp cevaplar ve süreler karşılaştırılır | Cozy ([PLDI'16](https://doi.org/10.1145/2908080.2908122)), sınırlı sürüm |
+| **Yapının içi** | Özel girdiyle kaydedilen işlemler canlı oynatılır: listede taranan/kayan hücreler, set'in hash tablosu ve büyümesi, deque blokları; iş birimi sayaçları yan yana | CPython veri yapılarının sadeleştirilmiş modelleri |
+| **Ya bu satır hızlı olsaydı?** | Bir satır seçilip hızlandırma oranı kaydırılınca bütün fonksiyonun hızlanması ve "hangi satıra yatırım yapmalı" tablosu | Coz ([SOSP'15](https://doi.org/10.1145/2815400.2815409)) |
+| **Performans zaman makinesi** | Herkese açık bir GitHub reposundaki Python dosyasının commit geçmişini ölçer, yavaşlığın geldiği commit'i istatistiksel testle bulur ve o commit'te eklenen kalıbı gösterir | Stabilizer tarzı iki yönlü ölçüm + StructScope analizi |
+
+Zaman makinesinin varsayılan değerleri bu repodaki [`examples/zaman_makinesi/stok.py`](examples/zaman_makinesi/stok.py) dosyasını ölçer; dosyanın gerçek commit geçmişinde bir commit fark ettirmeden `set` yerine liste araması getirir. İşlem profili, yapının içi ve satır kaydırıcısı şimdilik Python içindir; diğer deneyler JavaScript'te de çalışır.
+
 ## Yol haritası
 
 - **Her dilde destek:** Python'un yanında JavaScript, TypeScript, Java, C#, C++ ve Go. Mimari hazır: her dil aynı JSON protokolünü konuşan bir çekirdek ve bir çalışma ortamı ekler; ikinci dil eklendiğinde dil seçici kendiliğinden görünür. Ayrıntılar: [docs/MIMARI.md](docs/MIMARI.md). Şu an Python ve JavaScript (ölçüm + statik) ile TypeScript (statik) hazır.
@@ -347,6 +366,7 @@ node tests/test_logic.js
 node tests/test_engine.js
 node tests/test_js_core.js
 node tests/test_js_run.js
+node tests/test_lab.js
 cd vscode-extension && npm test
 ```
 
@@ -361,6 +381,8 @@ Python testleri analiz/doğrulama/ölçüm motorunu yerel CPython'da kontrol ede
 - `js/chart.js`: SVG grafikleri ve min–maks aralıkları.
 - `js/logic.js`: açıklamalar, "Neden?" metinleri, büyüme tahmini, satır farkı ve saf yardımcılar.
 - `js/languages.js`: dil kaydı; yeni bir dil buraya eklenir.
+- `js/lab.js`, `js/lab_logic.js`: laboratuvar deneylerinin arayüzü ve saf hesapları (model uydurma, istatistik testleri, kötü girdi tarifleri, set/deque modelleri).
+- `examples/zaman_makinesi/stok.py`: performans zaman makinesinin demo dosyası (commit geçmişiyle birlikte).
 - `javascript/core.js`: JavaScript çekirdeği (Acorn ile analiz, alternatif üretme, davranış testi ve ölçüm; Python çekirdeğiyle aynı JSON protokolü).
 - `javascript/scan.js`: komut satırı ve VS Code eklentisi için JavaScript/TypeScript tarayıcısı.
 - `javascript/vendor/parsers.js`: Acorn ve TypeScript eklentisinin tek dosyalık paketi (MIT, lisanslar `LICENSES.md`).

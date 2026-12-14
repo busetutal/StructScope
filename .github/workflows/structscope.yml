@@ -21,6 +21,8 @@ jobs:
         uses: ./
         with:
           paths: examples/
+          # The time-machine demo has a deliberately slow version in its history; it is not part of this count.
+          exclude: examples/zaman_makinesi/*
       - name: Beklenen sayıda öneri bulundu mu?
         env:
           N: ${{ steps.demo.outputs.findings }}

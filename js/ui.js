@@ -38,7 +38,7 @@ function renderCards() {
   } else if(A.mode==='static') {
     head=`<section class="card static-banner"><h2>Statik analiz modu</h2><p>${richText(A.modeReason)}</p><p class="mut">Kod çalıştırılmadı; ${A.P.functions} fonksiyon/metot ve ${A.P.classes} sınıf okunarak yavaş veri yapısı kalıpları arandı. Hız ölçümü, davranış testi ve satır izi için tek bir fonksiyonu (1–3 parametreli, input() kullanmayan) ayrıca yapıştırabilirsin.</p>${A.findings.length?'':'<div class="msg">Belirgin bir veri yapısı sorunu bulunamadı. Aranan kalıplar: döngüde liste üyeliği, pop(0), count/index, ekle-sırala, min+remove, döngüde metin birleştirme, sayısal döngüler, iç içe döngüde çift arama, döngüde sıralama ve döngüde tekrar hesaplanan min/max/sum. Bu, kodun en iyi hâlinde olduğu anlamına gelmez.</div>'}</section>`;
   }
-  $('out').innerHTML=head+A.findings.map(f=>{
+  $('out').innerHTML=head+labCardHTML()+A.findings.map(f=>{
     const M=META[f.kind];
     return `<section class="card" id="card-${f.id}"><div class="section-head"><h2>${esc(M.title)} <span class="mut">→ ${M.altName}</span></h2><span class="tag">satır ${f.lineNos.join(', ')}</span></div>
       <p class="mut">${esc(M.cx.join(' → '))}${M.algo?' · <span class="badge warn">algoritma önerisi</span>':f.static?' · <span class="badge warn">statik öneri</span>':''}</p>
@@ -200,7 +200,9 @@ function renderResult(f) {
   if(R.profile) h+=heatmapHTML(f);
   if(Object.values(R.runs).some(r=>r.verify?.status==='same'&&r.pts.length)) h+=mapHTML(f)+costHTML(f);
   if(R.trace) h+=`<button class="ghost trace-open" data-f="${f.id}">Özel girdimi adım adım izle →</button>`;
+  h+=labFindingHTML(f);
   root.innerHTML=h;
+  labFindingBind(root,f);
   root.querySelectorAll('.simsel').forEach(sel=>sel.onchange=()=>{S.simN=+sel.value;S.A.findings.forEach(renderResult);});
   root.querySelectorAll('.map-run').forEach(b=>b.onclick=()=>runMap(f));
   root.querySelectorAll('.cost-in').forEach(inp=>inp.onchange=()=>{
@@ -235,8 +237,13 @@ async function run() {
       setStatus('Test girdisi boştu; koddan tahmin edilen örnek girdi yazıldı. Gerekirse düzenleyip yeniden çalıştırabilirsin.');
     }
     const custom=parseInput($('input').value,A.P.params.length);
-    if(!A.findings.length) { $('out').innerHTML='<div class="card">Desteklenen bir kullanım bulunamadı. Bu sonuç kodun zaten en iyi olduğu anlamına gelmez.</div>'; setStatus('Analiz tamamlandı.'); return; }
     const queries=$('queries').value;
+    if(!A.findings.length) {
+      // No swap to suggest, but the laboratory (breaking point, worst input, operation profile…) still applies.
+      S={src,A,custom,queries,scenarios:queries==='custom'?['custom']:[$('scenario').value==='all'?'random':$('scenario').value],sizes:[],res:{},originals:{},log:false,complete:true,date:new Date().toISOString(),environment:await Engine.call({op:'meta'})};
+      $('out').innerHTML='<div class="card">Desteklenen bir veri yapısı dönüşümü bulunamadı. Bu sonuç kodun zaten en iyi olduğu anlamına gelmez; aşağıdaki laboratuvar deneylerini yine de çalıştırabilirsin.</div>'+labCardHTML();
+      setStatus('Analiz tamamlandı.'); return;
+    }
     const scenarios=queries==='custom'?['custom']:$('scenario').value==='all'?Object.keys(SCENARIOS):[$('scenario').value];
     const customN=Math.max(1,...custom.map(x=>Array.isArray(x)?x.length:1));
     const sizes=queries==='custom'?[customN]:[100,300,1000,3000,10000,30000].filter(n=>n<=+$('maxn').value);
@@ -312,7 +319,7 @@ async function run() {
     if(e.line) selectLine($('code'),e.line);
     setStatus('İşlem tamamlanamadı.');
     if(S) renderReport();
-  } finally {setBusy(false);}
+  } finally {setBusy(false); if(S?.A?.mode==='run') labRender();}
 }
 
 function errorHTML(e) {
@@ -327,9 +334,9 @@ function selectLine(ta,line) {
   try{ta.focus();ta.setSelectionRange(start,start+(lines[line-1]||'').length);}catch{}
 }
 function reportData() {
-  return {app:'StructScope',version:'2.6.0',completed:S.complete,createdAt:S.date,
+  return {app:'StructScope',version:'2.7.0',completed:S.complete,createdAt:S.date,
     environment:S.environment,method:{estimator:'median',repeats:5,warmups:1,inputCopyExcluded:true,preparationIncluded:true,timeoutSeconds:25,seedRule:'n * 7 + 1',verification:'return + arguments after call + stdout + exceptions',limits:'Evidence on tested inputs, not a proof; WebAssembly runtime.'},
-    code:S.src,input:S.custom,queries:S.queries,scenarios:S.scenarios,sizes:S.sizes,analysis:S.A,originals:S.originals,results:S.res};
+    code:S.src,input:S.custom,queries:S.queries,scenarios:S.scenarios,sizes:S.sizes,analysis:S.A,originals:S.originals,results:S.res,laboratory:S.lab||null};
 }
 async function openShared(token) {
   const d=await decodeShare(token);

@@ -286,7 +286,7 @@ async function decodeShare(token) {
 // Keeps what the report view needs; drops line traces (large) and raw samples beyond 5.
 function shareable(S) {
   const res = {};
-  for (const [id, r] of Object.entries(S.res)) { const {trace, ...rest} = r; res[id] = rest; }
+  for (const [id, r] of Object.entries(S.res)) { const {trace, lab, ...rest} = r; res[id] = rest; }
   return {v: 1, app: 'StructScope', src: S.src, A: S.A, custom: S.custom, queries: S.queries, scenarios: S.scenarios, sizes: S.sizes,
     res, originals: S.originals, date: S.date, environment: {python: S.environment?.python, version: S.environment?.version, language: S.environment?.language, runtime: S.environment?.runtime}, simN: S.simN, cost: S.cost};
 }
