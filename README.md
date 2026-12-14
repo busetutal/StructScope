@@ -129,15 +129,18 @@ python python/structscope_cli.py src/ app.py                  # okunabilir çık
 python python/structscope_cli.py --format json src/           # JSON
 python python/structscope_cli.py --format github src/         # GitHub Actions uyarıları
 python python/structscope_cli.py --fail-on-findings --exclude "tests/*" .
-python python/structscope_cli.py --lang javascript web/            # yalnızca .js/.ts dosyaları
+python python/structscope_cli.py --lang javascript web/        # yalnızca .js/.ts dosyaları
+python python/structscope_cli.py --only-certain src/          # yalnızca türü kesin liste olan aramalar
 ```
 
 `.js`, `.mjs`, `.cjs`, `.jsx`, `.ts`, `.tsx` dosyaları da taranır (`.min.js` ve `.d.ts` atlanır). Bunun için Node.js gerekir; `node` PATH'te değilse `--node` ile yolu verilir. Node bulunamazsa Python dosyaları yine taranır, JavaScript dosyaları "taranamadı" notuyla raporlanır.
 
+Her bulgunun `certain` alanı vardır. Bir değişkenin liste olduğu koddan kanıtlanabiliyorsa (`x = []`, `list(...)`, `sorted(...)`, `list[int]` annotasyonu, `self.x = []`) bulgu **kesin** sayılır. Türü çıkarılamayan parametrelerde bulgu **olası** olarak işaretlenir ve metin çıktısında bu belirtilir.
+
 Örnek çıktı ([examples/yavas_kod.py](examples/yavas_kod.py)):
 
 ```text
-examples/yavas_kod.py:10: Döngüde liste üyeliği → set (O(n) → ortalama O(1) / arama). `premium` · ortak_kullanicilar
+examples/yavas_kod.py:10: Döngüde liste üyeliği → set (O(n) → ortalama O(1) / arama). `premium` · ortak_kullanicilar · olası: türü koddan çıkarılamadı, liste ise geçerli
 examples/yavas_kod.py:23: İç içe döngüde çift arama → sözlük / küme ile tek geçiş (O(n²) → ortalama O(n)). `fiyatlar` · iki_toplam · algoritma önerisi, otomatik uygulanmaz
     öneri: gorulen = {}
            for i, eleman in enumerate(fiyatlar):
@@ -145,6 +148,27 @@ examples/yavas_kod.py:23: İç içe döngüde çift arama → sözlük / küme i
                    ...  # çift bulundu: gorulen[butce - eleman], i
                gorulen.setdefault(eleman, i)
 ```
+
+### Vaka çalışması: 49 popüler Python projesi
+
+Tarayıcı, gerçek dünyadaki isabetini görmek için 49 popüler açık kaynak Python projesinde çalıştırıldı (8.401 dosya; testler ve belgeler hariç). Projeler arasında black, mypy, sphinx, pytest, networkx, sympy, pandas, scikit-learn, transformers, pygments, jinja, isort, pypdf, pdfminer.six ve WeasyPrint var.
+
+| | Önce | Sonra |
+|---|---:|---:|
+| Toplam bulgu | 4.739 | 3.715 |
+| Döngüde üyelik | 3.796 | 2.826 |
+| `count()` / `index()` | 297 | 243 |
+| Kesin bulgu (tür koddan kanıtlı) | ayrım yoktu | 1.282 |
+
+Elle incelemede eski bulguların büyük kısmı liste araması değildi:
+
+- **Metin içinde arama.** `"\n" in line`, `":" in name`, `text.count("{")`. Bunlar alt dize aramasıdır, `set` bir şey kazandırmaz.
+- **Sabit koleksiyonlar.** `OPENING_BRACKETS`, `self.LIST_TYPES` ya da fonksiyon içindeki küçük bir demet. Girdiyle büyümezler.
+- **Annotasyonla küme ya da sözlük olduğu belli değişkenler.** `seen: set[str]`, `table: dict[str, int]`.
+
+Bu üç durum artık raporlanmıyor. Elenen bulgulardan rastgele örnekler elle kontrol edildi ve gerçek liste aramalarının elenmediği testlerle güvenceye alındı ([tests/test_precision.py](tests/test_precision.py)).
+
+Aynı taramada umut veren bulgular gerçek iş yükleriyle de ölçüldü. Olgun projelerdeki kalıpların çoğu ya seyrek çalışan kodda kaldı ya da toplam sürenin çok küçük bir kısmını oluşturdu. Örneğin networkx'te bir yardımcı fonksiyon 80 kat hızlanıyor ama Christofides algoritmasının toplam süresinin %0,01'inden azını tutuyor. Statik bir bulgu ancak sıcak yolda ve büyüyen bir girdide anlam taşır. StructScope'un tarayıcıdaki ölçüm modu bu yüzden vardır.
 
 ### GitHub Action
 

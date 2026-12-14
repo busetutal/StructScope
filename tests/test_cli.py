@@ -92,5 +92,14 @@ class Cli(unittest.TestCase):
         self.assertIn('Node.js bulunamadı', data['errors'][0]['message'])
 
 
+    def test_only_certain_hides_possible_list_searches(self):
+        src = 'def f(a, b):\n    seen = []\n    for x in a:\n        if x in b and x not in seen:\n            seen.append(x)\n'
+        code, out = run('--format', 'json', '--stdin', stdin=src)
+        names = {f['name']: f['certain'] for f in json.loads(out)['findings'] if f['kind'] == 'membership'}
+        self.assertEqual(names, {'b': False, 'seen': True})
+        code, out = run('--format', 'json', '--stdin', '--only-certain', stdin=src)
+        self.assertEqual([f['name'] for f in json.loads(out)['findings']], ['seen'])
+
+
 if __name__ == '__main__':
     unittest.main()
