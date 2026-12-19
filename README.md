@@ -409,3 +409,7 @@ Python testleri analiz/doğrulama/ölçüm motorunu yerel CPython'da kontrol ede
 5. **Tekrarlanabilir deney dosyası:** JSON raporunu içeri alıp aynı kod, tohum, girdi ve ayarlarla yeniden çalıştır; ortam farklıysa bunu belirt. Dosyadan kod çalıştırma açık bir kullanıcı eylemi olmalı.
 
 Bu adımlar v2'de uygulanmış özellikler değil, sonraki geliştirme önerileridir.
+
+## Lisans
+
+StructScope [MIT lisansı](LICENSE) ile dağıtılır. `javascript/vendor/` altındaki üçüncü taraf kodların lisansları [`javascript/vendor/LICENSES.md`](javascript/vendor/LICENSES.md) dosyasındadır.
